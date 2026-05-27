@@ -1,0 +1,68 @@
+# ============================================================================
+# OPEN_Ludwig — .gitignore
+# ============================================================================
+# Keeps the repo at code + documentation + reproducible-case-config level.
+# Excludes simulation outputs (regeneratable), local-only scratch, vendored
+# external libraries, and research PDFs that may have copyright restrictions.
+# ============================================================================
+
+# ── Simulation outputs (regeneratable, GB-scale) ─────────────────────────
+CASES/*/RESULTS/
+CASES/*/RESULTS_*/
+CASES/*/amr_viz/
+CASES/*/subdivided_*.stl
+CASES/**/*.vtu
+CASES/**/*.vtp
+CASES/**/*.lbmp
+CASES/**/*.csv
+OLD_CASES/
+RESULTS/
+RESULTS_*/
+cases_summary_*.md
+
+# ── Geometry STL inputs (large binary; users provide their own) ──────────
+# Comment this line out if you want to ship reference geometries in the repo.
+*.stl
+
+# ── Local scratch / working notes (not for public release) ───────────────
+NEXT_SESSION.md
+TODO.md
+MEMORY.md
+PASS*_DIAGNOSIS.md
+*.log
+*.tmp
+tmp_*
+*_test.log
+*_test.err
+nul
+
+# ── Research papers (potential copyright) ────────────────────────────────
+papers/
+
+# ── External LBM solvers (separately distributed, not our work) ──────────
+olb-1.9r0/
+palabos-master/
+
+# ── Auto-generated docs ──────────────────────────────────────────────────
+readme.html
+*.html
+*.pvd
+*.pvsm
+
+# ── Julia ────────────────────────────────────────────────────────────────
+*.jl.cov
+*.jl.*.cov
+*.jl.mem
+deps/deps.jl
+docs/build/
+LocalPreferences.toml
+src/Manifest.toml
+
+# ── OS / IDE junk ────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
+desktop.ini

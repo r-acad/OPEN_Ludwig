@@ -1,0 +1,92 @@
+name: LUDWIG CI
+
+# CPU-only smoke tests on every push / PR. End-to-end GPU runs are out of
+# scope for free CI runners; they should be triggered manually on a GPU host
+# (or via self-hosted runners) using `julia --project=src src/main.jl` against
+# a small validation case.
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:  # allow manual trigger
+
+jobs:
+  smoke-tests:
+    name: Smoke tests (CPU)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Match LUDWIG's documented runtime in CLAUDE.md (Julia 1.12.x). Test
+        # against 1.12 as the primary, plus an LTS-ish fallback for portability.
+        julia-version: ['1.12', '1.10']
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Julia ${{ matrix.julia-version }}
+        uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia-version }}
+
+      - name: Cache Julia depot
+        uses: julia-actions/cache@v2
+
+      - name: Instantiate project
+        run: julia --project=src -e 'using Pkg; Pkg.instantiate()'
+
+      - name: Run smoke tests
+        run: julia --project=src test/runtests.jl
+
+      - name: Verify dependency chain compiles (CPU)
+        # Loads the full src/ tree without running a simulation. Catches
+        # syntax/scoping errors anywhere in the codebase.
+        run: julia --project=src -e 'include("src/dependencies.jl"); println("DEPS_OK")'
+
+  config-validation:
+    name: Validate case configs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - name: Install YAML.jl
+        run: julia -e 'using Pkg; Pkg.add("YAML")'
+      - name: Validate every CASES/*/config.yaml parses
+        # A bare-minimum check: every case config must be valid YAML and have
+        # the basic required sections. Catches config drift across the case
+        # library when a key is added or renamed.
+        run: |
+          julia -e '
+            using YAML
+            failed = String[]
+            for d in readdir("CASES", join=true)
+              if isdir(d)
+                cfg_path = joinpath(d, "config.yaml")
+                if isfile(cfg_path)
+                  try
+                    cfg = YAML.load_file(cfg_path)
+                    haskey(cfg, "basic") || push!(failed, "$cfg_path: missing basic section")
+                    haskey(cfg, "advanced") || push!(failed, "$cfg_path: missing advanced section")
+                  catch e
+                    push!(failed, "$cfg_path: $e")
+                  end
+                end
+              end
+            end
+            if !isempty(failed)
+              println("FAILED:")
+              for f in failed; println("  ", f); end
+              exit(1)
+            end
+            println("All case configs validate.")
+          '
+
+# Documented gaps (require self-hosted GPU runners):
+#   - End-to-end ONERAM6 short-run (50 steps, smoke check)
+#   - Validation-case regression: TGV/cylinder convergence vs reference data
+# These should be added under a `gpu-tests` job with `runs-on: [self-hosted, gpu]`
+# once a runner is available. See TODO.md §3.4.

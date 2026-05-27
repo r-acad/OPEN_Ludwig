@@ -1,0 +1,346 @@
+﻿# ==============================================================================
+# LBM SOLVER CONFIGURATION - D3Q39 ONERA M6 Ma=0.8395
+# ==============================================================================
+basic:
+  stl_file: "ONERAM6full.stl"
+  stl_scale: 1.0
+  alpha: 3.06
+  beta: 0.0
+  surface_resolution: 224   # Pass-next: scaled down from 256 to target ~70% of 8GB VRAM with DDF enabled. Extrapolation from SR=320 baseline (5.36 GB flow-only) gives SR=224 flow-only ≈ 2.55 GB; with DDF (×2.36 from sphere measurement) ≈ 6.0 GB = 75% of 8GB. dx_fine = 11.2 mm.
+  num_levels: 4             # 4-level AMR: L1=52mm, L2=26mm, L3=13mm, L4=6.5mm (wing). Fix 1 auto-clamps anything higher.
+  reference_area_of_full_model: 2.0
+  reference_chord: 1.0
+  reference_length_for_meshing: 2.5
+  reference_dimension: "x"
+  minimum_facet_size: 0.02
+
+  fluid:
+    density: 1.225
+    kinematic_viscosity: 1.5e-5
+    speed_of_sound: 343.0
+
+  flow:
+    velocity: 287.9485          # Ma = 0.8395 = 287.9485 / 343.0
+
+  simulation:
+    steps: 300                 # 2026-05-27 (case 008): RR-LBM + SVV Y-Z bi-Laplacian on L4. Tests whether the spatial high-k filter (Tadmor / Karamanos SVV) kills the visible (-1)^(y+z) checkerboard that RR-LBM alone (case 007) only reduced 16% in stress moment. Compare slice_velocity_highpass_000200.png vs case 007 and case 001.
+    ramp_steps: 1500           # Ramp completes by step 1500; remaining 4500 steps develop the transonic flow.
+    output_freq: 500           # Volume VTK every 500 steps.
+    slice_output_freq: 100     # Slice PNGs every 100 steps.
+    output_startup_volume: false
+    output_dir: "RESULTS"
+    output_fields:
+      density: true
+      velocity: true
+      velocity_magnitude: true
+      vorticity: true                  # Pass174c: now writes full 3D vorticity vector to VTU (block-local central diff)
+      pressure: true                   # Pass174c: writes Pressure = ρ·cs²·T to VTU (mirrors slice)
+      temperature: true
+      mach: true                       # Pass174c: writes Mach = |u|/cs to VTU (mirrors slice)
+      schlieren: true                  # Pass174c (new): writes |∇ρ| to VTU (block-local central diff)
+      wall_distance: true              # Pass174c (new): writes near-wall band distance to VTU; threshold to <50 in ParaView to hide sentinel
+      obstacle: true
+      level: true
+      bouzidi: false
+
+advanced:
+  numerics:
+    lattice: "d3q39"
+    compressible_mode: true
+    # No shift needed: Ma_lattice = 0.8395, well inside the unshifted D3Q39 range.
+    shifted_lattice:
+      auto: false
+      shift_x: 0
+      shift_y: 0
+      shift_z: 0
+
+    # ── Recursive Regularization (RR-LBM) — Latt-Chopard 2006 / Coreixas 2017 /
+    #    Schukmann 2025. Pure Hermite projection through order 3 applied as a
+    #    post-collision step on the finest level only. Discards the 4-D ghost
+    #    subspace of D3Q39, annihilating the (-1)^(y+z) checkerboard eigenmode
+    #    that escaped all per-direction stabilizers in cases 001-006.
+    #    Conservation: mass, momentum, stress, heat-flux all preserved exactly
+    #    by Hermite orthogonality. Cost: ~15-25 % overhead on L4 collision step.
+    #    First test (case 007): L4 only, every step.
+    recursive_regularization:
+      enabled: true
+      min_level: 4
+
+    # ── Spectral Vanishing Viscosity (SVV) — Tadmor 1989 / Karamanos-Karniadakis
+    #    2000 / Pasquetti 2006. Y-Z bi-Laplacian (∇⁴) hyperviscosity applied
+    #    inline post-collision on L4. Bi-Laplacian eigenvalue ~ k⁴, so 47×
+    #    selectivity between Y-Z Nyquist and 4-cell wavelength. Damps the
+    #    SPATIAL high-k modes (the visible (-1)^(y+z) checkerboard) that
+    #    RR-LBM cannot kill because they have nonzero macroscopic moments.
+    #    Conservation correction (Lagrava 2012 §3.5 4-moment redistribution)
+    #    preserves ρ and ρu exactly per cell. Cost: ~15-30 % L4 collision
+    #    overhead (8 neighbor reads × 39 directions). Case 008: first test.
+    svv_yz:
+      enabled: true
+      epsilon: 0.002      # 6.4 %/step kill at Y-Z Nyquist, 0.14 %/step at k=π/4
+      min_level: 4
+
+    collision_operator: "entropic"
+    c_wale: 0.5
+    tau_min: 0.505                      # Pass189: revert pass188's 0.510 → 0.505. Pass188 falsified the s-mode hypothesis: L4 u-HP mean_interior at step 104 only dropped 1.4% (2.66e-6 → 2.62e-6) with the τ_min bump, well below the 50% drop predicted if s-mode were rate-limiting. New diagnostic (pi_mean_interior column from pass188) shows L4 pi/u ratio = 0.38 → 62% of L4 Nyquist content is NOT in the stress mode; it's macroscopic / h-mode and concentrated wall-adjacent in the slice image. τ_min has been put back at the pre-experiment value to avoid free extra dissipation.
+    tau_safety_factor: 1.0
+    inlet_turbulence_intensity: 0.0
+    nu_sgs_background: 0.0                # Pass99: no level-shaped background SGS plateau; use local Knudsen tau + sigma damping so AMR boxes are not viscosity sources.
+    sponge_blend_distributions: false      # Macroscopic blending sufficient; distribution blending adds visible artifacts
+    sponge_xu_sagaut: true
+    # Phase 1.2 paper-quality: temporal interpolation is now moment-based â€”
+    # Ï, u, T are time-blended, populations are reconstructed via Î _neq tensor
+    # projection (Lagrava 2012 Â§3.5 prescription, not raw-population blend).
+    # Safe to enable with STRESS_TENSOR_TRANSFER=true (default for entropic),
+    # which always has Î _neq. Was `false` previously because the old code
+    # time-blended raw populations â†’ injected non-equilibrium inconsistent
+    # with the blended macros â†’ "pathological slowdown" was a symptom.
+    temporal_interpolation: true
+    interface_macro_temporal_interpolation: false  # Pass185 REVERT: pass182's bounded quadratic temporal was intermixed with the feather aggression of pass183-184; not safe to leave on while reverting. Quadratic plumbing stays in code, dormant. Re-enable in a future pass where it's tested in isolation.
+    interface_temporal_weight_bias: 0.0             # Pass210: reject fragile time/ramp-dependent AMR scheduling for ONERA. Interface repair must be local-state based.
+    interface_temporal_weight_bias_rise_u_start: 0.0 # Dormant while bias=0; kept neutral so provenance makes the removal explicit.
+    interface_temporal_weight_bias_rise_u_end: 0.0
+    interface_temporal_weight_bias_decay_u_start: 1.0
+    interface_temporal_weight_bias_decay_u_end: 1.0
+    # Restriction re-enabled to exercise the new Lagrava-consistent + mirror-decomposed
+    # fineâ†’coarse kernel (amr_coupling.jl). The previous concern â€” "fine interior slow
+    # to fill from halos, restriction propagates deficit" â€” was observed with the old
+    # path that rescaled raw f_neq derived from a parent-eq anchor. The new path builds
+    # per-child f_neq from each child's own (Ï_c, u_c) and, for entropic, keeps only
+    # the mirror-symmetric stress mode s (h is dropped by default). Round-trip with the
+    # cubic coarseâ†’fine prolongation is now consistent.
+    restrict_fine_to_parent: true       # Pass166: restored. Pass165 A/B was aborted: the L3<->L4 rectangle in slice_velocity_highpass_000100.png at Y=0.0056 was a SLICE-RENDERING bug, not a solver bug. The XZ slice rendered the Y direction by snap-to-cell instead of interpolating, so different AMR levels sampled at different actual Y positions (L1 at 0.045m, L4 at 0.0056m) and the slice composited a fake step at each AMR boundary. The Y=0.25 slice was nearly clean because cell-center misalignment was much smaller there. Fix is in io_slice.jl: trilinear sampling including the slice-normal axis.
+    # h-scale reduced to 0.0: prolongation now rebuilds fine populations via
+    # Î _neq tensor projection (item 1 paper-quality), so the h (mirror-antisymmetric)
+    # mode does not need to be carried across the interface â€” the fine-level Î±
+    # solver reconstructs it in one collision step. Keeping h_scale > 0 double-injects
+    # higher-order content that the moment transfer already accounts for.
+    interface_entropic_h_scale: 1.0   # Pass175: 0.5 -> 1.0 (full antisymmetric mode transmission). Each step in the h_scale ramp (0.0 → 0.3 → 0.5) has measurably reduced the AMR-aligned vorticity/density artifacts; 1.0 is the physical maximum where the fine halo cell receives the parent's full h alongside the full Π_neq stress mode. The α solver then converges with effectively zero adjustment — making the fine state match the parent's at the halo to whatever accuracy the spatial interpolation provides. Positivity guard at physics_interpolation.jl:650-657 caps h_scale internally if positivity would be violated, so 1.0 here is a "request up to physical limit" rather than a hard 1.0. Combined with the Catmull-Rom Hermite spatial interpolation (pass174g) this should close the gap on the Tier-A AMR-coupling improvements.
+    compressibility_correction: false
+
+    thermal_filter:
+      enabled: true
+      alpha: 0.12                          # Solver-side T smoothing after recovery; pass76 still carried diagonal AMR parity waves into T.
+
+    variable_nu_sgs:
+      enabled: true                        # Pass168: re-enabled at SR=224. The "entropic needs no limiters" claim assumes the discrete K-H wavelength is resolved. At Ma=0.84 / Re=1.9e7 / SR=224, lambda_KH ~= 6-13 mm = 0.5-1.2 L4 cells = squarely Nyquist. The under-resolved K-H mode lives in the s-component (Y-mirror decomposition maps Z-modes to s only), so sigma damping cannot touch it. Adaptive nu_sgs via |Pi_neq| adds tau_eff in stressed regions (BL, wake) without affecting freestream (where |Pi_neq|~0).
+      c_pi: 0.4                            # Pass196: restore pass194 stabilizer strength. Pass195's less-viscous rollback caused a major AMR/block high-pass regression by step 600.
+      floor: 0.0005                        # Pass196: restore pass194 SGS floor; the lower floor exposed AMR-interface/block modes.
+      mach_floor_boost: true               # Pass196: restore the transonic floor bump. Pass195 confirmed disabling it is too aggressive for Ma=0.8395.
+
+    variable_sigma:
+      enabled: true                        # Re-enabled after learning that Knudsen-Ï„ and variable_sigma target ORTHOGONAL modes: Knudsen-Ï„ damps the stress (s) mode by adjusting Ï„; variable_sigma damps the higher-order (h) mode by `h â† (1-Ïƒ)Â·h` pre-mirror-decomposition. In smooth freestream the Î± solver is under-constrained (Hâ‰ˆH_pre), so h accumulates without Ïƒ damping â€” which is the upstream checkerboard we see if variable_sigma is off. Paper story: "Knudsen-adaptive Ï„ for stress; variable Ïƒ for h-mode."
+      sigma_min: 0.97                      # Pass189: 0.90 → 0.97. Targets the wall-adjacent / trailing-edge checkerboard visible in pass188's slice_velocity_highpass_000100_YZ.png. The pass188 highpass CSV showed L4 pi_mean_interior / u_mean_interior = 0.38 → most L4 Nyquist content is h-mode + macroscopic, not s-mode. In BL/wake regions where stress is HIGH, σ→σ_min and h damping = (1-σ)/step. At σ_min=0.90 that's only 10%/step h damping — too weak when the wall injects h-mode every step. Bump to 0.97 → 3%/step h retention = 97% damping (3× more aggressive than 0.90). Historical trajectory supports this direction: pass104 had σ_min=0.70 (30% retained h) which made speckle worse, pass105 reverted to 0.90 (10% retained) which helped. Moving further in the same direction. Also narrows the σ_min↔σ_max range (0.97↔0.999) so transition artifacts between low-Π and high-Π regions are minimized.
+                                            #   Pass105: revert to 0.90 (pass104's 0.70 made bulk schlieren speckle worse: y_mode +31%, y_plain +14%).
+      sigma_max: 0.999                     # Pass174: 0.995 -> 0.999. Pushes freestream h-damping from 99.5%/step to 99.9%/step (5x stronger). Targets the residual Nyquist mode visible in slice_velocity_highpass_*_YZ.png at step 100. No effect on wake/BL where sigma -> sigma_min.
+      pi_ref: 0.005                        # Pass167: tighten 0.012->0.005 to hit sigma_max sooner. SR=224 has the BL essentially unresolved (delta ~ 1 L4 cell at Ma=0.84, Re=1.9e7); the Nyquist h-mode chevron in slice_velocity_highpass_000100_Y0p25.png shows existing damping isn't catching wake/BL Nyquist content. Stronger ramp pushes sigma close to sigma_max=0.995 at moderate stress, killing h faster. Freestream unaffected because sigma still starts at sigma_min=0.90 when |Pi_neq|->0.
+
+    # Phase 1.1 â€” Full Knudsen-adaptive Ï„ (Latt 2020 Eq. 2.28, faithful form).
+    # Computes Îµ = Î£|f âˆ’ f_eq| / Î£|f_eq| (L1 relative residual, all 39 populations)
+    # and applies a piecewise-constant Î±(Îµ) âˆˆ {1, 1.05, 1.35, 1/Ï„} multiplier on Ï„.
+    # Smooth flow â†’ Î±=1 (no extra dissipation); BL/shock â†’ Î± up to 1/Ï„ (Ï„_effâ†’1).
+    # Layered via max() with WALE and variable_nu_sgs so it adds dissipation
+    # only where the other mechanisms haven't already handled.
+    knudsen_adaptive_tau: true
+
+    variable_sigma_thermal:
+      enabled: true                        # Finest-block checkerboard/edge heating needs thermal even-mode damping too.
+      sigma_min: 0.00                      # Smooth thermal field should be pure mirror; nonzero min was leaving row-wise wall ringing.
+      sigma_max: 0.06                      # Keep shocks/wakes from retaining too much even thermal ghost content.
+      pi_ref: 0.018
+
+    entropic:
+      alpha_solver: "bisection"
+      alpha_max_iter: 10
+      alpha_tolerance: 1.0e-5
+
+    # Pass104: HRR-style hybrid stress reconstruction (Coreixas 2017, Jacob-
+    # Malaspinas-Sagaut 2018, Astoul 2020 JCP 418, Schukmann 2025 Fluids 10).
+    # The 2nd-order non-equilibrium coefficient a_1^(2) is blended:
+    #   a_1^(2) = sigma * a_1^(2),PR + (1-sigma) * a_1^(2),FD
+    # where PR = projection from f_neq (legacy entropic path)
+    # and   FD = -rho * cs2 * (2*tau-1) * S (Chapman-Enskog continuum stress
+    #            from finite-difference velocity gradients, NS-consistent).
+    # This suppresses non-hydrodynamic 2nd-order modes that alias at AMR
+    # interfaces and emit spurious acoustic waves.
+    # Recommended: sigma_HRR = 0.98 for high-Re per Schukmann 2025 §3.1.
+    # Implemented in entropic D3Q39 kernel only (other operators ignore).
+    hrr_hybridization: true
+    hrr_sigma: 0.98
+    # Per-level σ override (sphere pass 271 proven-stable pattern at Ma=0.84):
+    # keep coarse levels at default σ=0.98 (lower values destabilized passes 273-275)
+    # and aggressively damp the finest level only. With 4 AMR levels: L1/L2/L3 at
+    # 0.98, L4 at 0.92 (matches sphere's σ_L3=0.92 since L4 is the new finest).
+    hrr_sigma_per_level: [0.98, 0.98, 0.98, 0.92]
+
+  thermal:
+    # Transonic Ma=0.8395 — energy equation enabled (Frapolli two-population DDF).
+    # Without thermal, shocks smear into compression waves (sphere pass 271/272 evidence).
+    # Auto-enables when compressible_mode=true; explicit enable=true also forces it.
+    enabled: true
+    feedback_to_flow: true
+    feedback_relaxation: 0.15             # Gentler thermal feedback (was 0.35): reduces oscillations at AMR interfaces
+    prandtl: 0.71                          # Correct air Prandtl number (was 0.3: caused spurious thermal diffusion)
+    turbulent_prandtl: 0.85               # Standard turbulent Pr for air (was 0.4)
+    cv: 2.5
+    gamma: 1.4
+    t_inlet: 1.0
+    t_wall: 1.0
+    t_initial: 1.0
+    wall_bc: "adiabatic"
+
+  high_re:
+    auto_levels: false
+    # 2026-04-20 reverted 6 â†’ 4: the min_coarse_blocks=6 choice auto-clamped
+    # num_levels to 3 which, combined with the isotropic wake pad of 0 at the
+    # finest level, left the near-wake under-resolved at L2 (dx=13 mm). The
+    # resulting numerical instability exploded the run at step 2300 just
+    # before ramp completion (u_lat=0.58, ~Ma_lat=0.73 â€” inside the stable
+    # envelope but too sharp a gradient for L2 to carry). Seam amplitude
+    # reduction (4e-5 â†’ 2.8e-5) was real but not worth the loss of the L3
+    # staircase cushion around the wing. To pursue further seam reduction,
+    # future work should raise `basic.surface_resolution` (adds a finer
+    # level rather than removing a coarser one), not `min_coarse_blocks`.
+    min_coarse_blocks: 4
+    wall_model:
+      enabled: true
+      type: "equilibrium"
+      y_plus_target: 100.0
+
+  domain:
+    upstream: 0.8              # Shrunk (was 1.2): tighter domain, more cells near wing
+    downstream: 3.0            # Give the transonic wake more room before the outlet sponge
+    lateral: 1.0               # More far-field clearance reduces boundary-driven pressure feedback
+    height: 1.0                # Match the lateral clearance vertically
+    sponge_thickness: 0.20
+    sponge_transverse_strength: 0.0      # Pass141: remove transverse wall sponge while diagnosing top/bottom wall rails; keep outlet sponge only.
+
+  refinement:
+    block_size: 8
+    margin: 2
+    # Margins tightened for 6-level VRAM safety. At L6 dx=4.88mm, 4 blocks upstream
+    # gives ~156mm (~16% chord) buffer â€” still far more than the stagnation decay
+    # length. Elsewhere 2 blocks is the Lagrava minimum for stable coarse-fine coupling.
+    # Smaller margins â†’ fewer L6 blocks â†’ less VRAM.
+    # Margins restored to the pre-experiment anisotropic defaults â€” the
+    # margin=3 test at step 200 confirmed that widening margins *moves*
+    # the seam outward but does NOT reduce its amplitude (6.3e-5 â†’ 6.3e-5).
+    # The amplitude fix is the feather-band dissipation below.
+    # Pass174: tighten every margin to the Lagrava minimum (2 fine-level blocks)
+    # to wrap each refinement level as tightly as possible around the geometry
+    # and let coarser levels take over sooner. Was 4/4/2/3/3 -> now 2/2/2/2/2.
+    # Same num_levels (4), same min_coarse_blocks (4), same SR (224) -> same
+    # or lower VRAM, just smaller bounding boxes per level.
+    #   - upstream/downstream: 4 -> 2 blocks. At L4 dx=11.16mm, that's 357mm -> 179mm
+    #     buffer. Transonic LE has no detached bow shock at Ma=0.84; 179mm
+    #     (~18% chord) is ample for the attached LE shock and outlet wake handoff.
+    #   - up/down: 3 -> 2 blocks. 268mm -> 179mm vertically. Wing thickness ~12%
+    #     chord = 120mm; 179mm puts the L4 box ~30mm above/below the wing skin.
+    #   - span: stays 2 (already at Lagrava minimum).
+    # Downstream wake refinement still covered by wake_enabled=true block
+    # (wake_length=0.10 = 250mm tail behind TE at finer levels).
+    margin_upstream: 2
+    margin_downstream: 2
+    margin_span: 2
+    margin_up: 2
+    margin_down: 2
+
+    # â”€â”€ AMR-interface feather band (viscous damping at level boundaries) â”€â”€
+    # feather_depth: thickness (in fine-level cells) of the band adjacent to
+    #                each fine level's outer face where extra Î½ is added.
+    #                Weight is 1.0 at the boundary face and decays linearly
+    #                to 0 at this distance inward. Must be â‰¤ BLOCK_SIZE (8).
+    # feather_nu_max: peak extra Î½ added (lattice units). Layered via max()
+    #                 with WALE / variable_Î½_sgs / Knudsen-Ï„ so it never
+    #                 reduces dissipation when a larger mechanism fires.
+    # Rationale: the prolongation-streaming mix at halo cells injects an
+    # O(1e-4) density seam every fine step. With feather_depth = 4 and a
+    # conservative feather_nu_max = 5e-3 (â‰ˆ 5Ã— the background Î½ for this
+    # case), the seam is dissipated across the band faster than it is
+    # injected, preventing accumulation into the flow region of interest.
+    # Pass50 confirmed: feather damping doesn't visibly reduce the bands —
+    # the bands in the density field are already O(1e-4) (smooth by every
+    # physics metric). The "lines" visible in schlieren come from the slice
+    # differentiation picking up the 1-pixel AMR level transition, not from
+    # a real flow artifact. Disabling again for the schlieren-aware run.
+    feather_depth: 5               # Pass196: restore pass194/pass185 AMR feather width after pass195 exposed rectangular block/interface modes.
+    feather_nu_max: 5.0e-4          # Pass196: restore pass194/pass177 peak feather viscosity for AMR stability.
+    feather_x_only: false
+    coarse_side_feather_scale: 0.0  # Pass209: remove the parent-side viscous shelf. The step-100 XZ high-pass shows rectangular AMR imprints; keep damping on the fine side only.
+    interface_regularization_depth: 0 # Pass206: pass205 rejected topology-triggered h cleanup; restore dormant regularization while developing conservative AMR transfer diagnostics.
+    interface_shell_sync: true       # Pass143/144: pure transverse Y/Z shell sync with DDF feedback-to-flow disabled for the flow shell.
+    interface_shell_sync_include_x: false # Pass211: keep x-bearing population sync disabled. Pass210 showed the extra local flux/Pxx closure is not entropy-safe on ONERA.
+    interface_shell_vel_normal_only: true # Pass211: keep only face-normal macro nudging; this isolates the robust baseline without temporal scheduling.
+    interface_shell_flux_alpha_x: 0.0 # Pass211: disable pass210 local mass-flux velocity closure. It was stable through step 1200, then triggered a sharp L4 stress/flux blow-up by step 1304.
+    interface_shell_flux_alpha_t: 0.0
+    interface_shell_flux_du_cap_abs: 1.0e-5
+    interface_shell_flux_du_cap_rel: 5.0e-3
+    interface_shell_momflux_alpha_x: 0.0 # Keep density-based normal-momentum repair off.
+    interface_shell_momflux_stress_alpha_x: 0.0 # Pass211: disable pass210 conservative Pxx repair. It is conservative in mass/momentum but proved not energy/stress safe here.
+    interface_shell_momflux_stress_cap_abs: 5.0e-6
+    interface_shell_momflux_stress_cap_rel: 2.0e-5
+    interface_shell_face_stress_shift: false # Pass203: ONERA production rollback; pass199-202 all regressed dPi/high-pass/mass drift.
+    interface_shell_face_stress_alpha: 0.25 # Retained for synthetic AMR experiments only; disabled above for ONERA.
+    interface_shell_face_stress_rel_cap: 0.20 # Retained for future gated/characteristic transfer experiments.
+    interface_shell_face_stress_abs_cap: 2.0e-5 # Retained for future gated/characteristic transfer experiments.
+    restriction_pi_neq_filter: false # Pass103: DISABLED. Per Dorschner 2016 §III.A.1 ("the adaptive nature of entropy-based LBM does not require additional smoothing or filtering") and Schukmann 2025 (LAG/TOU restriction filter INCREASES vc-ov OASPL by 6.5 dB). Re-enable only if running BGK-family without entropic α.
+    partial_frontier_sync: false     # Pass114 A/B: isolate whether pass113's rectangular high-pass imprint comes from partial frontier restriction.
+    thermal_noneq_transfer: false     # pass107 keeps fine→coarse thermal restriction equilibrium-only while testing bounded Frapolli q-only coarse→fine prolongation in isolation.
+    post_restrict_sponge: false      # Also disable the parent-sponge re-blend; it can imprint streamwise density bands during AMR debugging.
+    strategy: "geometry_first"
+    symmetric_analysis: true
+    wake_enabled: true
+    wake_length: 0.10          # Shortened (was 0.15) to reduce L6 block count â€” wake refinement at SR=512 is the heaviest level contribution.
+    wake_width_factor: 0.12
+    wake_height_factor: 0.12
+
+  boundary:
+    method: "bouzidi"
+    bouzidi_levels: 1
+    use_float16_qmap: true
+    q_min_threshold: 0.001
+    # Pass164 (2026-05-13): one-shot CPU report of Bouzidi wall-link counts per
+    # direction / Z-hemisphere / behind-support kind. See handoff doc item 2.
+    symmetry_report: true
+    # Pass192 (2026-05-16): q<0.5 f_ff fallback audit falsified the fallback
+    # hypothesis: only 56 L4 fallbacks, all at the outer +y box. Keep it off
+    # for pass193 so the new audit is isolated.
+    ff_audit: false
+    # Pass193 (2026-05-16): missed-link audit found 160619 L4 uncovered
+    # solid-upstream populations. Pass198 nudges the blended repair from
+    # 0.35 to 0.45 wall-equilibrium content to reduce residual wall parity
+    # and late-ramp L4 high-pass growth while staying below pure wall_eq.
+    missed_link_audit: false
+    missed_link_fix: "blend"
+    missed_link_eq_blend: 0.45
+    ff_fallback: "halfway_bb"
+
+  forces:
+    # ONERA pass1: forces disabled. The surface-stress kernel hits MethodError on
+    # __index_Global_Linear with the 28243-triangle M6 mesh (CUDA 13.1.0 vs
+    # CUDA.jl 13.0.0 ABI mismatch shows up here because sphere had forces off).
+    # First validate the flow runs end-to-end; turn forces back on in pass 2 once
+    # the kernel signature issue is resolved (likely a CUDA.jl rebuild).
+    enabled: false
+    output_freq: 500
+    moment_center: [0.25, 0.0, 0.0]
+    net_force_export: false
+    method: "stress_tensor"
+
+  diagnostics:
+    freq: 100
+    stability_check: true
+    print_tau_warning: true
+    compute_pi_neq: false       # Disabled: was forcing a synchronous GPUâ†’CPU transfer + CPU magnitude loop every slice/VTK dump. Forces use their own pi_neq path; this flag only gates slice/VTK viz.
+    amr_interface_diagnostics: true  # Per-level interfaceâ†”interior Ï/Å« stats each diag tick. Validates the new Lagrava-consistent restriction + cubic prolongation â€” Î”ÏÌ„ and Ïƒ-ratio should stay small after ramp.
+    thermal_interface_diagnostics: false
+    mass_conservation_diagnostics: true  # (kept; rho drift baseline diagnostic)
+    compressible_audit: true             # Pass 191: enable Pass 190 audit on production. Writes compressible_audit_history.csv (mass / momentum / energy drift + per-level Ma / T / |u|). Read-only — zero behavior change vs the prior pass190 run. Anchor of legacy comment kept below for diff hygiene: Total ÏÂ·V drift vs first-tick baseline. Tracks the mass-conservation health of restriction/prolongation; drift after ramp should be â‰²1e-4 relative.
+
+  slice:
+    cosmetic_filtering: false           # User directive: NEVER use cosmetic/viz filters to hide artifacts. Always fix physics at the source.
+
+  gpu:
+    async_depth: 8
+    use_streams: true
+    prefetch_neighbors: true

@@ -1,0 +1,181 @@
+# ==============================================================================
+# LBM SOLVER CONFIGURATION — COMPRESSIBLE MODE (Ma ≈ 0.5–0.9)
+# ==============================================================================
+# Both compressibility correction (Phase 1) and thermal DDF (Phase 2) enabled.
+# Phase 1: O(u⁴) Hermite equilibrium — no extra memory, extends Ma range.
+# Phase 2: Double distribution g-field — doubles memory, adds energy equation.
+# Together they enable proper compressible aerodynamics up to Ma ~1.5.
+# ==============================================================================
+
+basic:
+  stl_file: "ball1m.stl"
+  stl_scale: 1.0
+  alpha: 0.0              # [deg] Model rotation around Y axis (angle of attack)
+  beta: 0.0               # [deg] Model rotation around Z axis (sideslip)
+  surface_resolution: 25
+  num_levels: 7
+  reference_area_of_full_model: 0.7854    # π/4 for sphere D=1m
+  reference_chord: 1.0
+  reference_length_for_meshing: 1.0
+  reference_dimension: "x"
+  minimum_facet_size: 0.0
+
+  fluid:
+    density: 1.225
+    kinematic_viscosity: 1.5e-5
+
+  flow:
+    velocity: 200           # [m/s] Ma_physical ≈ 0.58
+
+  simulation:
+    steps: 12000
+    ramp_steps: 2000
+    output_freq: 3000
+    output_dir: "RESULTS"
+    output_fields:
+      density: true          # Important for compressible flows (density varies)
+      velocity: true
+      velocity_magnitude: true
+      vorticity: false
+      obstacle: true
+      level: true
+      bouzidi: false
+
+advanced:
+  numerics:
+    # ── Lattice velocity ──
+    # For compressible flows, push u_lattice higher to make the correction
+    # terms meaningful.  Ma_lattice = u_lat * √3.
+    #   0.08 → Ma_lat ≈ 0.14 (standard, correction has minimal effect)
+    #   0.15 → Ma_lat ≈ 0.26 (moderate, correction starts to matter)
+    #   0.20 → Ma_lat ≈ 0.35 (aggressive, correction essential)
+    u_lattice: 0.15
+
+    # ── Collision operator ──
+    # Available operators:
+    #   "cumulant"         — Cumulant D3Q27 with Chimera transform (Geier 2015).
+    #                        Best for incompressible/weakly compressible (Ma < 0.3).
+    #                        Multi-relaxation, Galilean-invariant, low VRAM overhead.
+    #   "entropic"         — KBC entropic multi-relaxation (Karlin et al. 2014).
+    #                        H-theorem stability, no limiters needed.
+    #                        Good for higher Ma and under-resolved turbulence.
+    #                        ~1.5× compute cost vs cumulant (α solver overhead).
+    #   "regularized_bgk"  — Regularized BGK with Π-tensor reconstruction.
+    #                        Legacy single-relaxation operator. Lowest cost,
+    #                        but requires background SGS viscosity for stability.
+    collision_operator: "cumulant"
+    c_wale: 0.50
+    tau_min: 0.501
+    tau_safety_factor: 1.0
+    inlet_turbulence_intensity: 0.0
+    nu_sgs_background: 0.0
+    sponge_blend_distributions: false
+
+    # ── Compressibility correction (master switch) ──
+    # When true, enables BOTH:
+    #   Phase 1: O(u⁴) Hermite equilibrium (no extra memory, extends Ma range)
+    #   Phase 2: Thermal DDF (27 extra g-distributions, ~doubles VRAM)
+    # When false, standard isothermal LBM with O(u²) equilibrium.
+    # Thermal parameters are configured in the 'thermal' section below.
+    compressibility_correction: true
+
+    # ── Cumulant-specific parameters ──
+    # Only used when collision_operator = "cumulant".
+    cumulant:
+      omega_bulk: 1.0
+      omega_3: 1.0
+      omega_4: 1.0
+      adaptive_omega_4: true
+      lambda_param: 0.1667
+      # "positivity" is more robust at higher Mach numbers than "factored"
+      limiter: "positivity"
+
+    # ── Entropic KBC parameters ──
+    # Only used when collision_operator = "entropic".
+    entropic:
+      # Alpha solver: determines how the entropic stabilizer α is computed.
+      #   "bisection"    — Fixed 10 iterations, no GPU thread divergence.
+      #                    Best for GPU. Robust. Default.
+      #   "newton"       — Newton-Raphson, ~5 iterations, fastest convergence.
+      #                    May have slight thread divergence on GPU.
+      #   "approximate"  — No iteration at all, polynomial estimate.
+      #                    Fastest but least accurate. Good for VRAM-limited
+      #                    runs where you want minimal compute overhead.
+      alpha_solver: "bisection"
+      alpha_max_iter: 10        # Max iterations (bisection/newton only)
+      alpha_tolerance: 1.0e-5   # Convergence tol (newton only)
+
+    # ── Thermal T-filter (post-recovery laplacian) ──
+    # Mitigates AMR-interface banding/rectangular patches in the temperature
+    # field that arise from small E_kin mismatches at coarse-fine interfaces
+    # (~1% in T, but highly visible because T range is narrow). Applied AFTER
+    # T is recovered from E_kin each timestep:
+    #   T' = (1-α)·T + (α/6)·Σ_neighbors T
+    # Only active when DDF (thermal) is on. At α=0.05 interface jumps drop
+    # ~60%; at α=0.10, ~85% but real wake physics softens.
+    thermal_filter:
+      enabled: false
+      alpha: 0.05
+
+  high_re:
+    auto_levels: false
+    max_levels: 12
+    min_coarse_blocks: 4
+    wall_model:
+      enabled: true
+      type: "equilibrium"
+      y_plus_target: 100.0
+    adaptive_refinement:
+      enabled: false
+      criterion: "vorticity"
+      threshold: 0.1
+
+  domain:
+    upstream: 3.75
+    downstream: 4.5
+    lateral: 3.75
+    height: 3.75
+    sponge_thickness: 0.10
+
+  refinement:
+    block_size: 8
+    margin: 2
+    strategy: "geometry_first"
+    symmetric_analysis: false
+    wake_enabled: true
+    wake_length: 0.25
+    wake_width_factor: 0.1
+    wake_height_factor: 0.1
+
+  boundary:
+    method: "bouzidi"
+    bouzidi_levels: 1
+    use_float16_qmap: true
+    q_min_threshold: 0.001
+
+  forces:
+    enabled: true
+    output_freq: 0
+    moment_center: [0.25, 0.0, 0.0]
+    net_force_export: true
+
+  diagnostics:
+    freq: 200
+    stability_check: true
+    print_tau_warning: true
+
+  # ── Thermal DDF parameters ──
+  # These settings only take effect when compressibility_correction = true.
+  # The DDF adds 27 extra g-distributions per cell for energy/temperature
+  # transport: dT/dt + u·∇T = κ∇²T  with κ = ν/Pr.
+  thermal:
+    prandtl: 0.71           # Air Prandtl number (κ = ν/Pr)
+    t_inlet: 1.0            # Inlet temperature (lattice units, normalized)
+    t_wall: 1.0             # Wall temperature (for isothermal BC)
+    t_initial: 1.0          # Initial temperature field
+    wall_bc: "adiabatic"    # "adiabatic" (zero heat flux) or "isothermal" (fixed T_wall)
+
+  gpu:
+    async_depth: 8
+    use_streams: true
+    prefetch_neighbors: true

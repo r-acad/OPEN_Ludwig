@@ -1,0 +1,25 @@
+\frametitle{Supersonic D3Q39 example}
+\begin{lstlisting}[style=yaml]
+basic:
+  stl_file: "ball.stl"
+  surface_resolution: 250
+  fluid:
+    density: 1.225
+    kinematic_viscosity: 1.5e-5
+    speed_of_sound: 343.0       # physical c_s [m/s]
+  flow:
+    velocity: 515.0             # Ma = 1.5
+
+advanced:
+  numerics:
+    lattice: "d3q39"                  # multi-speed
+    collision_operator: "entropic"    # REQUIRED for D3Q39
+    compressible_mode: true           # Ma_lattice = Ma_physical
+    shifted_lattice: {auto: true}     # auto-Galilean shift
+  entropic:
+    alpha_solver: "bisection"
+    alpha_max_iter: 10
+  thermal:
+    prandtl: 0.71
+    wall_bc: "adiabatic"
+\end{lstlisting}

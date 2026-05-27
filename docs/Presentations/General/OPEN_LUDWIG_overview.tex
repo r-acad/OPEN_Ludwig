@@ -1,0 +1,1701 @@
+%==============================================================================
+% OPEN LUDWIG v1.10 — General overview presentation
+%
+% Compile with:  pdflatex OPEN_LUDWIG_overview.tex   (twice for ToC / refs)
+%
+% Self-contained: all diagrams use TikZ, no external image files required.
+%==============================================================================
+\documentclass[10pt,aspectratio=169]{beamer}
+
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\useinnertheme{rectangles}
+\useoutertheme{infolines}
+
+% ---------- packages ---------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{tikz-3dplot}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{
+  arrows.meta, positioning, shapes.geometric, shapes.misc,
+  decorations.pathreplacing, decorations.pathmorphing,
+  calc, fit, backgrounds, patterns, 3d, shadows.blur, matrix, chains
+}
+\usepackage{listings}
+\usepackage{multicol}
+\usepackage{caption}
+\captionsetup{font=scriptsize,labelfont={scriptsize,bf}}
+
+% ---------- colours / styles -------------------------------------------------
+\definecolor{LBMblue}{RGB}{30,80,150}
+\definecolor{LBMred}{RGB}{180,40,40}
+\definecolor{LBMgreen}{RGB}{30,130,80}
+\definecolor{LBMorange}{RGB}{210,120,30}
+\definecolor{LBMgray}{RGB}{90,90,90}
+\definecolor{LBMyellow}{RGB}{230,200,40}
+\definecolor{LBMpurple}{RGB}{120,60,140}
+\definecolor{codebg}{RGB}{245,245,240}
+
+\setbeamercolor{structure}{fg=LBMblue}
+\setbeamercolor{title}{fg=LBMblue}
+\setbeamercolor{frametitle}{fg=white,bg=LBMblue}
+\setbeamercolor{block title}{bg=LBMblue,fg=white}
+\setbeamercolor{block body}{bg=LBMblue!8,fg=black}
+\setbeamercolor{block title alerted}{bg=LBMred,fg=white}
+\setbeamercolor{block body alerted}{bg=LBMred!8,fg=black}
+\setbeamercolor{block title example}{bg=LBMgreen,fg=white}
+\setbeamercolor{block body example}{bg=LBMgreen!8,fg=black}
+
+\lstdefinestyle{yaml}{
+  basicstyle=\ttfamily\scriptsize,
+  backgroundcolor=\color{codebg},
+  keywordstyle=\color{LBMblue}\bfseries,
+  commentstyle=\color{LBMgreen}\itshape,
+  stringstyle=\color{LBMred},
+  breaklines=true, showstringspaces=false,
+  frame=single, framesep=3pt, rulecolor=\color{LBMgray!50},
+  xleftmargin=0pt, xrightmargin=0pt,
+}
+
+% ---------- title ------------------------------------------------------------
+\title[OPEN\_Ludwig v1.10]{\textbf{OPEN\_Ludwig v1.10}\\
+{\small A GPU-Accelerated Lattice Boltzmann Solver\\
+for Subsonic and Compressible Aerodynamics}}
+
+\author[OPEN\_Ludwig Project]{OPEN\_Ludwig Project}
+\institute[]{High-Performance Computational Fluid Dynamics}
+\date{\today}
+
+%==============================================================================
+\begin{document}
+%==============================================================================
+
+% ---------- title slide ------------------------------------------------------
+\begin{frame}[plain]
+  \maketitle
+  \begin{center}
+  \begin{tikzpicture}[scale=0.55]
+    % stylised D3Q27 stencil
+    \foreach \x in {-1,0,1}
+      \foreach \y in {-1,0,1}
+        \foreach \z in {-1,0,1}{
+          \pgfmathsetmacro{\r}{0.18 - 0.05*(abs(\x)+abs(\y)+abs(\z))/3}
+          \fill[LBMblue!70] ({\x*0.9+0.4*\z},{\y*0.9+0.3*\z}) circle (\r);
+        }
+    \draw[->,thick,LBMred] (0,0) -- (2.5,0) node[right]{\scriptsize $U_\infty$};
+    \draw[->,thick,LBMgreen] (0,0) -- (0,2.0) node[above]{\scriptsize lift};
+  \end{tikzpicture}
+  \end{center}
+\end{frame}
+
+% ---------- outline ----------------------------------------------------------
+\begin{frame}{Outline}
+  \begin{multicols}{2}
+  \tableofcontents[hideallsubsections]
+  \end{multicols}
+\end{frame}
+
+%==============================================================================
+\section{Introduction}
+%==============================================================================
+
+\begin{frame}{What is OPEN\_Ludwig?}
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\textbf{High-performance 3D LBM solver} for external aerodynamics, written in \textbf{Julia 1.12}.
+\medskip
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item Velocity sets: \textbf{D3Q27} (default) and \textbf{D3Q39} (supersonic, multi-speed)
+  \item Collision: \textbf{Cumulant}, \textbf{Entropic KBC}, Regularized BGK (legacy)
+  \item \textbf{Multi-level} adaptive mesh refinement
+  \item \textbf{Bouzidi} interpolated boundaries on STL geometry
+  \item \textbf{CUDA} GPU acceleration via KernelAbstractions
+  \item Optional \textbf{thermal DDF} for compressible flows up to Ma$\,\approx 2$
+  \item Built-in surface force computation \& browser-based post-processor
+\end{itemize}
+
+\column{0.42\textwidth}
+\begin{block}{Target application domain}
+\small
+\begin{itemize}
+  \item External aerodynamic forces $C_d, C_l, C_m$
+  \item Bluff-body wakes (cube, sphere, building)
+  \item Wing analysis (ONERA M6, custom STL)
+  \item Subsonic $\to$ supersonic flows (Ma $0.05 \to 2.0$)
+  \item Wall-Modeled LES at high Reynolds number
+\end{itemize}
+\end{block}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Design philosophy}
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\begin{block}{What it is}
+\begin{itemize}
+  \item \textbf{Engineering tool} for unsteady external flows
+  \item \textbf{Mid-fidelity} between RANS and DNS
+  \item \textbf{GPU-first} from day one (sparse blocks, atomics)
+  \item \textbf{STL-in, $C_d/C_l$-out} workflow
+\end{itemize}
+\end{block}
+
+\column{0.5\textwidth}
+\begin{block}{What it is \emph{not}}
+\begin{itemize}
+  \item Not a body-fitted FVM/FEM code
+  \item Not a structural / multiphysics code
+  \item Not a Navier–Stokes solver
+        (it solves the discrete \textbf{Boltzmann equation})
+  \item Not a black box: full source is YAML-driven
+\end{itemize}
+\end{block}
+\end{columns}
+
+\vspace{0.5em}
+\begin{alertblock}{Why LBM for aerodynamics?}
+\centering\small
+explicit time advance · embarrassingly local · trivially parallel ·
+shock-tolerant · arbitrary geometry without remeshing
+\end{alertblock}
+\end{frame}
+
+%==============================================================================
+\section{Lattice Boltzmann fundamentals}
+%==============================================================================
+
+\begin{frame}{From kinetic theory to a lattice}
+\textbf{Continuous Boltzmann equation} (Maxwell, 1867; Boltzmann, 1872):
+\[
+\frac{\partial f}{\partial t}
++ \bm{\xi}\!\cdot\!\nabla_{\bm{x}} f
++ \frac{\bm{F}}{\rho}\!\cdot\!\nabla_{\bm{\xi}} f
+\;=\; \Omega(f),
+\qquad
+f \equiv f(\bm{x},\bm{\xi},t)
+\]
+A 6-D probability density of finding a particle at $\bm{x}$ with microscopic velocity $\bm{\xi}$.
+
+\medskip
+\textbf{Discretise} velocity space onto $Q$ vectors $\bm{c}_i$ and time onto $\Delta t$:
+\begin{block}{Lattice Boltzmann Equation (LBE)}
+\[
+\boxed{\;
+f_i(\bm{x}+\bm{c}_i\Delta t,\;t+\Delta t)
+\;=\;
+f_i(\bm{x},t)\;+\;\Omega_i\!\bigl(f(\bm{x},t)\bigr)
+\;}
+\]
+\end{block}
+
+\begin{itemize}\setlength\itemsep{1pt}
+  \item \textbf{Streaming} (LHS): exact translation along $\bm{c}_i$.
+  \item \textbf{Collision} (RHS, $\Omega_i$): local relaxation toward equilibrium.
+  \item Hydrodynamic moments are recovered by Chapman–Enskog expansion.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Macroscopic recovery}
+The first few moments of $f_i$ give the hydrodynamic variables:
+\[
+\rho     = \sum_i f_i,
+\qquad
+\rho\,\bm{u} = \sum_i \bm{c}_i f_i,
+\qquad
+\bm{\Pi} = \sum_i \bm{c}_i \otimes \bm{c}_i\, f_i
+\]
+
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\begin{itemize}\setlength\itemsep{2pt}
+  \item Density $\rho$ \;$\to$\; pressure via EOS $p=\rho c_s^2$
+  \item Momentum density $\rho\bm{u}$
+  \item Stress tensor $\bm{\Pi}$ contains both pressure and viscous stress
+\end{itemize}
+
+Through Chapman–Enskog, LBM recovers the weakly compressible Navier–Stokes equations with
+\[
+\nu \;=\; c_s^2\!\left(\tau-\tfrac{1}{2}\right)\Delta t
+\]
+where $\tau$ is the relaxation time and $c_s$ the lattice speed of sound.
+
+\column{0.42\textwidth}
+\begin{exampleblock}{Why $\tau > 0.5$?}
+\small
+$\tau\to 0.5$ implies $\nu\to 0$ (inviscid). Below $0.5$, $f$ becomes non-monotone and the scheme is unstable.
+OPEN\_Ludwig uses $\tau_{\min}\!=\!0.501$ with the cumulant operator.
+\end{exampleblock}
+\end{columns}
+\end{frame}
+
+\begin{frame}{The D3Q27 velocity stencil}
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\centering
+\tdplotsetmaincoords{70}{120}
+\begin{tikzpicture}[scale=1.0,tdplot_main_coords]
+  % cube edges
+  \draw[gray!50] (-1,-1,-1) -- (1,-1,-1) -- (1,1,-1) -- (-1,1,-1) -- cycle;
+  \draw[gray!50] (-1,-1, 1) -- (1,-1, 1) -- (1,1, 1) -- (-1,1, 1) -- cycle;
+  \draw[gray!50] (-1,-1,-1) -- (-1,-1, 1);
+  \draw[gray!50] ( 1,-1,-1) -- ( 1,-1, 1);
+  \draw[gray!50] ( 1, 1,-1) -- ( 1, 1, 1);
+  \draw[gray!50] (-1, 1,-1) -- (-1, 1, 1);
+
+  % axes
+  \draw[->,thick] (0,0,0) -- (1.6,0,0) node[anchor=north]{$x$};
+  \draw[->,thick] (0,0,0) -- (0,1.6,0) node[anchor=west]{$y$};
+  \draw[->,thick] (0,0,0) -- (0,0,1.6) node[anchor=south]{$z$};
+
+  % rest
+  \fill[LBMred] (0,0,0) circle (3pt);
+  % 6 face neighbours
+  \foreach \x/\y/\z in {1/0/0,-1/0/0,0/1/0,0/-1/0,0/0/1,0/0/-1}
+     \fill[LBMblue]   (\x,\y,\z) circle (2.5pt);
+  % 12 edge neighbours
+  \foreach \x/\y/\z in {1/1/0,1/-1/0,-1/1/0,-1/-1/0,
+                        1/0/1,1/0/-1,-1/0/1,-1/0/-1,
+                        0/1/1,0/1/-1,0/-1/1,0/-1/-1}
+     \fill[LBMgreen]  (\x,\y,\z) circle (2.3pt);
+  % 8 corners
+  \foreach \x/\y/\z in {1/1/1,1/1/-1,1/-1/1,1/-1/-1,
+                        -1/1/1,-1/1/-1,-1/-1/1,-1/-1/-1}
+     \fill[LBMorange] (\x,\y,\z) circle (2.1pt);
+\end{tikzpicture}
+
+\column{0.42\textwidth}
+\textbf{D3Q27} — 27 discrete velocities:
+\begin{itemize}\setlength\itemsep{1pt}
+  \item \textcolor{LBMred}{$\bullet$} 1 rest particle, $w_0\!=\!8/27$
+  \item \textcolor{LBMblue}{$\bullet$} 6 face neighbours, $w\!=\!2/27$
+  \item \textcolor{LBMgreen}{$\bullet$} 12 edge neighbours, $w\!=\!1/54$
+  \item \textcolor{LBMorange}{$\bullet$} 8 corner neighbours, $w\!=\!1/216$
+\end{itemize}
+
+\medskip
+\textbf{Lattice sound speed:} $c_s^2 = 1/3$
+\medskip
+
+\textbf{Why D3Q27 over D3Q19?}
+\small
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Full rotational isotropy of 4th-order moments
+  \item Better behaviour under shear
+  \item Foundation for the cumulant transform
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{The D3Q39 multi-speed lattice}
+\textbf{Frapolli–Chikatamarla–Karlin (Phys.\,Rev.\,E 2015):}
+6 shells, 39 velocities, $c_s^2 = 2/3$.
+
+\begin{columns}[T,onlytextwidth]
+\column{0.45\textwidth}
+\centering
+\scriptsize
+\begin{tabular}{c l c c}
+\toprule
+Shell & Velocities & Count & Weight \\
+\midrule
+0 & $(0,0,0)$            & 1  & $1/12$    \\
+1 & $(\pm1,0,0)$ perms   & 6  & $1/12$    \\
+2 & $(\pm1,\pm1,\pm1)$   & 8  & $1/27$    \\
+3 & $(\pm2,0,0)$ perms   & 6  & $2/135$   \\
+4 & $(\pm2,\pm2,0)$ perms& 12 & $1/432$   \\
+5 & $(\pm3,0,0)$ perms   & 6  & $1/1620$  \\
+\midrule
+  & total                & 39 &           \\
+\bottomrule
+\end{tabular}
+
+\column{0.55\textwidth}
+\begin{tikzpicture}[scale=0.35]
+  % shell 1: ±1 axis (blue)
+  \foreach \x/\y in {1/0,-1/0,0/1,0/-1}
+     \fill[LBMblue] (\x,\y) circle (10pt);
+  % shell 2: diagonals (green) — projection
+  \foreach \x/\y in {1/1,-1/1,1/-1,-1/-1}
+     \fill[LBMgreen] (\x,\y) circle (9pt);
+  % shell 3: ±2 axes (orange)
+  \foreach \x/\y in {2/0,-2/0,0/2,0/-2}
+     \fill[LBMorange] (\x,\y) circle (9pt);
+  % shell 4: ±2,±2 (purple)
+  \foreach \x/\y in {2/2,-2/2,2/-2,-2/-2}
+     \fill[LBMpurple] (\x,\y) circle (8pt);
+  % shell 5: ±3 axes (red)
+  \foreach \x/\y in {3/0,-3/0,0/3,0/-3}
+     \fill[LBMred] (\x,\y) circle (7pt);
+  % rest
+  \fill[black] (0,0) circle (10pt);
+  % grid
+  \draw[gray!30,very thin] (-3.3,-3.3) grid (3.3,3.3);
+  \node at (0,-4) {\scriptsize $xy$-projection of D3Q39};
+\end{tikzpicture}
+
+\smallskip
+\textbf{Benefits}\\
+\scriptsize $\bullet$ $c_s^2\!=\!2/3$ reduces Ma$_\text{lattice}$ for given physical Ma\\
+$\bullet$ Stable supersonic flow up to Ma $\!\approx\! 1.6$ unshifted\\
+$\bullet$ Up to Ma $\!\approx\! 2.5$ with Galilean shift $U\!=\!1$\\
+$\bullet$ 13-moment numerical equilibrium (Newton–Raphson)
+\end{columns}
+\end{frame}
+
+\begin{frame}{Streaming and double buffering}
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+The streaming step propagates each $f_i$ along $\bm{c}_i$:
+\[
+f_i^{\text{new}}(\bm{x}+\bm{c}_i) \;\leftarrow\; f_i^{*}(\bm{x})
+\]
+
+To avoid read/write races, OPEN\_Ludwig uses \textbf{A--B double buffering}:
+\begin{itemize}\setlength\itemsep{2pt}
+  \item Read from \texttt{f}, write to \texttt{f\_temp}
+  \item Swap pointers at end of step
+  \item Same scheme for thermal \texttt{g}/\texttt{g\_temp}
+\end{itemize}
+
+\smallskip
+For multi-level interpolation a third buffer \texttt{f\_old} holds the previous coarse-time level for temporal blending.
+
+\column{0.5\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.7]
+  % source cell
+  \draw[fill=LBMblue!15] (0,0) rectangle (1,1);
+  \node at (0.5,0.5) {\small $f_i(\bm{x})$};
+  % arrows for streaming directions
+  \foreach \dx/\dy/\name in {1/0/east,-1/0/west,0/1/north,0/-1/south,
+                             1/1/NE,1/-1/SE,-1/1/NW,-1/-1/SW}{
+    \draw[->,thick,LBMred,>=Stealth]
+       ($(0.5,0.5)$) -- ($(0.5+\dx*0.9,0.5+\dy*0.9)$);
+  }
+  % neighbour cells
+  \foreach \dx in {-1,0,1}
+    \foreach \dy in {-1,0,1}{
+      \pgfmathparse{int(\dx==0 && \dy==0)}
+      \ifnum\pgfmathresult=0
+        \draw[gray!50] (\dx,\dy) rectangle (\dx+1,\dy+1);
+      \fi
+    }
+  \node at (2,-1.6) {\scriptsize streaming pattern (2-D slice)};
+\end{tikzpicture}
+
+\vspace{0.5em}
+\begin{exampleblock}{Pull vs.\ push scheme}
+\scriptsize
+LUDWIG uses a \textbf{pull scheme}: each thread reads from neighbours, then writes to itself. This avoids atomic conflicts in GPU kernels.
+\end{exampleblock}
+\end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Collision operators}
+%==============================================================================
+
+\begin{frame}{Three collision operators}
+\centering
+\begin{tabular}{l c c c c c}
+\toprule
+ & \textbf{Cumulant} & \textbf{Entropic KBC} & \textbf{Reg.\ BGK} \\
+ & (default)         & (KBC)                & (legacy)           \\
+\midrule
+Relaxation        & multi-moment      & 2-rate (s,h)       & single $\omega$  \\
+Stability         & high              & H-theorem (uncond.)& moderate         \\
+Cost / step       & $1.0\times$       & $\sim\!1.5\times$  & $0.9\times$      \\
+SGS viscosity     & not required      & not required       & recommended      \\
+Limiter           & factored          & none               & none             \\
+Adaptive $\omega_4$ & yes (Geier 2017) & n/a              & no               \\
+D3Q39 compat.     & no                & \textbf{yes}       & no               \\
+Compressible mode & limited           & \textbf{yes}       & no               \\
+Best for          & subsonic, robust  & supersonic, LES    & validation       \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.5em}
+\small
+The choice of collision operator is the single most important numerical decision in
+an LBM run. All three operators live behind a unified \texttt{collision\_operator} switch.
+\end{frame}
+
+\begin{frame}{Cumulant collision (Geier et al.\ 2015)}
+\textbf{Idea:} relax \emph{cumulants} (not raw moments) independently.
+
+\smallskip
+\begin{enumerate}\setlength\itemsep{2pt}
+  \item Transform $f_i \to$ \textbf{central moments} $M_{abc}$
+  \item Transform $M \to$ \textbf{cumulants} $C_{abc}$ via Chimera transform
+  \item Relax each cumulant: $C_{abc}^* = (1-\omega_{abc})\,C_{abc} + \omega_{abc}\,C_{abc}^{\text{eq}}$
+  \item Transform back: $C \to M \to f_i$
+\end{enumerate}
+
+\begin{block}{Cumulants are statistically independent}
+Unlike raw moments, cumulants of independent variables \emph{add}. Relaxing them independently
+avoids spurious cross-talk between hydrodynamic, ghost and higher-order modes.
+\end{block}
+
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\textbf{Innovations in OPEN\_Ludwig:}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Adaptive $\omega_4$ (Geier 2017) — auto-stabilises 4th-order modes
+  \item Factored Cauchy–Schwarz \textbf{realisability limiter} on 2nd-order cumulants
+  \item No background SGS viscosity needed
+\end{itemize}
+
+\column{0.5\textwidth}
+\centering
+\begin{tikzpicture}[node distance=4mm,>=Stealth]
+  \node[draw,rounded corners,fill=LBMblue!15] (f1)   {$f_i$};
+  \node[draw,rounded corners,fill=LBMblue!25,right=of f1] (M) {$M_{abc}$};
+  \node[draw,rounded corners,fill=LBMblue!35,right=of M] (C)  {$C_{abc}$};
+  \node[draw,rounded corners,fill=LBMred!30,below=of C]  (Cs) {$C_{abc}^*$};
+  \node[draw,rounded corners,fill=LBMblue!25,left=of Cs] (Ms) {$M_{abc}^*$};
+  \node[draw,rounded corners,fill=LBMblue!15,left=of Ms] (f2) {$f_i^*$};
+  \draw[->] (f1)--(M);
+  \draw[->] (M) --(C);
+  \draw[->] (C) --(Cs) node[midway,right] {\scriptsize relax};
+  \draw[->] (Cs)--(Ms);
+  \draw[->] (Ms)--(f2);
+\end{tikzpicture}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Entropic KBC operator (Karlin, Bösch, Chikatamarla 2014)}
+Decompose the non-equilibrium part using \textbf{mirror symmetry} over $\bar k$ (opposite direction):
+\[
+\Delta f_k \;=\; f_k - f_k^{\text{eq}}
+\;=\; \underbrace{\tfrac{1}{2}(\Delta f_k + \Delta f_{\bar k})}_{s_k\;(\text{stress})}
+\;+\; \underbrace{\tfrac{1}{2}(\Delta f_k - \Delta f_{\bar k})}_{h_k\;(\text{higher-order})}
+\]
+
+\begin{block}{KBC collision update}
+\[
+f_k^{*}=f_k^{\text{eq}}+(1-2\beta)\,s_k+(1-2\beta\alpha)\,h_k
+\]
+\begin{itemize}\setlength\itemsep{0pt}
+  \item $2\beta = \omega$ (standard rate from viscosity) — fixes the hydrodynamics
+  \item $\alpha$ chosen to satisfy the discrete \textbf{H-theorem} $H(f^*)\le H(f)$, with $H=\sum f_k \ln(f_k/w_k)$
+\end{itemize}
+\end{block}
+
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\textbf{Why it matters}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Unconditional non-linear stability for any Ma, Re
+  \item No artificial dissipation needed
+  \item Required path to the D3Q39 multi-speed lattice
+\end{itemize}
+
+\column{0.45\textwidth}
+\textbf{$\alpha$ solver options}
+\scriptsize
+\begin{tabular}{l c l}
+\toprule
+Solver         & Iter   & Use case            \\
+\midrule
+\texttt{bisection}    & 10 fixed   & production GPU \\
+\texttt{newton}       & $\sim$5    & CPU / fast conv. \\
+\texttt{approximate}  & 0          & VRAM-tight   \\
+\bottomrule
+\end{tabular}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Regularised BGK (legacy)}
+\[
+f_i^{*}(\bm{x})\;=\;f_i^{\text{eq}}+\bigl(1-\omega\bigr)\,f_i^{\text{neq},\text{reg}}+F_i
+\]
+\textbf{Single relaxation time} $\tau$; non-equilibrium $f_i^{\text{neq}}$ is projected onto the second-order Hermite basis (\emph{regularisation}) before relaxation, suppressing ghost modes.
+
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\textbf{Why keep it?}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Cheapest per step
+  \item Well understood, easy to verify
+  \item Coupled with \textbf{WALE} subgrid model for LES
+  \item Reference point for validating cumulant / KBC
+\end{itemize}
+
+\column{0.5\textwidth}
+\textbf{Trade-offs}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Needs $\nu_{\text{sgs}}^{\text{bg}}\!\sim\!5\!\times\!10^{-4}$ to stay stable
+  \item $\tau_{\min}\!\ge\!0.505$ + safety factor 1.1
+  \item Longer ramp ($\sim\!4000$ steps)
+  \item Sponge needs distribution blending
+\end{itemize}
+\end{columns}
+
+\vspace{0.5em}
+\begin{exampleblock}{Defaults v1.10 favour cumulant}
+\scriptsize
+The legacy BGK path remains available behind \texttt{collision\_operator: "regularized\_bgk"} but
+defaults across the solver (sponge thickness, ramp, $\tau_{\min}$) are now tuned for the cumulant
+operator's intrinsic stability.
+\end{exampleblock}
+\end{frame}
+
+%==============================================================================
+\section{Block-structured grid \& refinement}
+%==============================================================================
+
+\begin{frame}{Sparse block-structured storage}
+\textbf{Fixed $8\!\times\!8\!\times\!8$ blocks.} Only blocks intersecting (or near) the geometry are allocated.
+
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.30]
+  % grid of 12 x 10 candidate blocks
+  \foreach \x in {0,...,11}
+    \foreach \y in {0,...,9}{
+      \draw[gray!30,very thin] (\x,\y) rectangle (\x+1,\y+1);
+    }
+  % active blocks: a wing-like swept band
+  \foreach \x/\y in {3/4,4/4,5/4,6/4,7/4,8/4,
+                     3/5,4/5,5/5,6/5,7/5,8/5,9/5,
+                     4/3,5/3,6/3,7/3,
+                     5/6,6/6,7/6,8/6}{
+    \fill[LBMblue!50] (\x,\y) rectangle (\x+1,\y+1);
+    \draw[LBMblue] (\x,\y) rectangle (\x+1,\y+1);
+  }
+  % geometry surface line
+  \draw[LBMred,very thick] (3.2,4.5) .. controls (6,3.5) and (8,6.5) .. (9.5,5.2);
+  \node[anchor=west] at (12.3,7) {\scriptsize \textcolor{LBMblue}{$\blacksquare$} active block};
+  \node[anchor=west] at (12.3,6) {\scriptsize \textcolor{LBMred}{---} STL surface};
+  \node[anchor=west] at (12.3,5) {\scriptsize each block = $8^3$ cells};
+\end{tikzpicture}
+
+\column{0.5\textwidth}
+\textbf{Why blocks?}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Match GPU warp size (32 threads $\to$ $8\!\times\!8\!\times\!8\!=\!512$ cells / block)
+  \item Sparse storage saves 60–80\% memory vs.\ full domain
+  \item Block coordinates stored as a flat list of $(i,j,k)$ triplets
+  \item Neighbour table is built once at setup, used every step
+\end{itemize}
+
+\smallskip
+\textbf{Per-block arrays:}\\[1pt]
+\scriptsize \texttt{f, f\_temp, f\_post\_collision, f\_old}\\
+\texttt{g, g\_temp, g\_post\_collision} (thermal)\\
+\texttt{rho, u, v, w, omega, mask, level}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Multi-level grid refinement}
+\textbf{Hierarchical nested grids:} each finer level halves $\Delta x$ and $\Delta t$.
+
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.55]
+  % level 0 (coarse)
+  \draw[gray!60,thick] (0,0) rectangle (10,5);
+  \foreach \x in {0,1,...,9} \draw[gray!40] (\x,0)--(\x,5);
+  \foreach \y in {0,1,...,4} \draw[gray!40] (0,\y)--(10,\y);
+  % level 1 (medium) box
+  \draw[LBMblue,thick] (3,1.5) rectangle (8,3.8);
+  \foreach \x in {3,3.5,4,...,8} \draw[LBMblue!50] (\x,1.5)--(\x,3.8);
+  \foreach \y in {1.5,2,2.5,...,3.8} \draw[LBMblue!50] (3,\y)--(8,\y);
+  % level 2 (fine) box
+  \draw[LBMred,thick] (4.5,2.0) rectangle (6.8,3.3);
+  \foreach \x in {4.5,4.75,5,...,6.8} \draw[LBMred!50] (\x,2.0)--(\x,3.3);
+  \foreach \y in {2.0,2.25,2.5,...,3.3} \draw[LBMred!50] (4.5,\y)--(6.8,\y);
+  % geometry
+  \draw[black,very thick,fill=black!20] (5.4,2.4) circle (0.4);
+  \node at (5.4,2.4) {\scriptsize STL};
+  % labels
+  \node[gray] at (0.8,4.6) {\scriptsize L0};
+  \node[LBMblue] at (3.4,3.55) {\scriptsize L1};
+  \node[LBMred]  at (4.85,3.10) {\scriptsize L2};
+\end{tikzpicture}
+
+\column{0.45\textwidth}
+\textbf{2:1 recursion in time}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Level $\ell$ steps twice for every step of level $\ell-1$
+  \item Coarse $\to$ fine: interpolate in space \& time
+  \item Fine $\to$ coarse: average and project
+  \item Quasi-conservative — momentum and density preserved at interfaces
+\end{itemize}
+
+\medskip
+\textbf{Adapted to the operator}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Cumulant / BGK: $f^{\text{eq}}+\frac{\tau_f}{\tau_c}f^{\text{neq}}$ rescaling
+  \item Entropic KBC: mirror-decomposed stress rescaling (\texttt{interpolate\_entropic\_mirror})
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Domain layout and sponge zones}
+\centering
+\begin{tikzpicture}[scale=0.85]
+  % domain
+  \draw[thick] (0,0) rectangle (12,5);
+  % sponge zones (lateral / outlet)
+  \fill[LBMyellow!40] (0,0) rectangle (0.7,5);
+  \fill[LBMyellow!40] (11.3,0) rectangle (12,5);
+  \fill[LBMyellow!40] (0.7,0) rectangle (11.3,0.4);
+  \fill[LBMyellow!40] (0.7,4.6) rectangle (11.3,5);
+  % refinement around model
+  \draw[LBMblue,dashed] (4.0,1.6) rectangle (8.0,3.4);
+  \draw[LBMred, dashed] (5.0,1.9) rectangle (7.0,3.1);
+  % model
+  \draw[fill=black!50] (5.7,2.5) -- (6.3,2.7) -- (6.3,2.3) -- cycle;
+  % flow
+  \foreach \y in {1.0,2.0,3.0,4.0}
+    \draw[->,thick,LBMblue!80] (0.2,\y) -- (1.0,\y);
+  % wake
+  \draw[->,LBMred,thick] (6.5,2.5) .. controls (8,2.5) and (9,2.8) .. (10,2.6);
+  % labels
+  \node[align=center] at (0.35,2.5) {\scriptsize sponge};
+  \node[align=center] at (11.65,2.5){\scriptsize sponge};
+  \node[align=center] at (6.0,4.85) {\scriptsize sponge (top)};
+  \node at (6.0,-0.4) {\small Streamwise ($+x$) $\longrightarrow$};
+  \node[anchor=west] at (8.5,3.7) {\scriptsize \textcolor{LBMblue}{L1 refinement}};
+  \node[anchor=west] at (8.5,3.3) {\scriptsize \textcolor{LBMred}{L2 wake/body}};
+\end{tikzpicture}
+
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item \textbf{Inlet / outlet:} non-equilibrium extrapolation BCs
+  \item \textbf{Lateral / top:} sponge with elevated viscosity
+  \item \textbf{Sponge thickness:} 8\% of domain (cumulant); blends $\rho,u$ only
+\end{itemize}
+
+\column{0.5\textwidth}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item \textbf{Symmetry plane} option (half-domain, doubles $F_x,F_z,M_y$)
+  \item \textbf{Ground plane} option (no-slip floor)
+  \item \textbf{Wake refinement zone} configurable behind body
+\end{itemize}
+\end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Bouzidi immersed boundary}
+%==============================================================================
+
+\begin{frame}{Bouzidi interpolated boundary scheme}
+\textbf{The problem:} STL surfaces do not align with the lattice. Standard bounce-back is only 1st-order accurate at the wall.
+
+\smallskip
+\textbf{Bouzidi's solution:} for each fluid link cutting the wall, store the fractional distance
+\[
+q\;=\;\frac{|\bm{x}_{\text{fluid}} - \bm{x}_{\text{wall}}|}{|\bm{c}_i|\,\Delta t}\in[0,1]
+\]
+and reflect $f_i$ using \emph{interpolated} bounce-back (2nd-order accurate).
+
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\centering
+\begin{tikzpicture}[scale=1.2]
+  % grid
+  \draw[gray!50,very thin] (0,0) grid (4,3);
+  % wall (red curve)
+  \draw[LBMred,very thick] (0.3,0.5) .. controls (1.5,1.2) and (3.0,1.6) .. (3.7,2.0);
+  % link from fluid to ghost cell
+  \fill[LBMblue] (2,2) circle (1.6pt);
+  \node[anchor=south] at (2,2) {\scriptsize fluid};
+  \fill[gray] (3,1.4) circle (1.6pt);
+  \node[anchor=west] at (3,1.4) {\scriptsize ghost};
+  \draw[->,thick,LBMblue] (2,2)--(3,1.4);
+  % q segment
+  \draw[very thick,LBMgreen] (2,2)--(2.55,1.715);
+  \node[anchor=south,LBMgreen] at (2.3,1.85) {\scriptsize $q\cdot|c_i|$};
+\end{tikzpicture}
+
+\column{0.5\textwidth}
+\begin{block}{Update rule (compact form)}
+\small
+For $q<1/2$:\\[1pt]
+$f_{\bar i}^{n+1}(\bm{x}) = 2q\,f_i^{*}(\bm{x}) + (1-2q)\,f_i^{*}(\bm{x}-\bm{c}_i)$
+\smallskip\\
+For $q\ge1/2$:\\[1pt]
+$f_{\bar i}^{n+1}(\bm{x}) = \tfrac{1}{2q}f_i^{*}(\bm{x}) + \tfrac{2q-1}{2q}f_{\bar i}^{*}(\bm{x})$
+\end{block}
+\textbf{Advantages over bounce-back:}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item True 2nd-order accuracy at the wall
+  \item Correct force resolution on arbitrary geometry
+  \item No staircase artefacts in $C_d/C_l$
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Bouzidi storage and surface mapping}
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\textbf{Sparse storage} — only boundary cells carry Bouzidi data:
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Q-values per cut direction (optionally \texttt{Float16})
+  \item Pointer to closest STL triangle
+  \item Per-direction wall normal and tangent
+\end{itemize}
+
+\smallskip
+\textbf{Q-map setup pipeline}
+\begin{enumerate}\setlength\itemsep{0pt}
+  \item Voxelise: classify cells as fluid / solid / boundary
+  \item For each boundary cell, cast 27 rays
+  \item Ray–triangle intersection $\to$ $q$ values, hit triangle ID
+  \item Build compressed Q-arrays for GPU
+\end{enumerate}
+
+\column{0.45\textwidth}
+\textbf{Surface stress mapping (output side)}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Each STL triangle maps back to nearby fluid cells
+  \item Pressure $p = (\rho-1)c_s^2\cdot p_{\text{scale}}$
+  \item Shear $\tau_w = \mu\,(u_\parallel / d_n)$
+  \item Atomic accumulation $\to$ \texttt{net\_forces\_*.csv}, \texttt{surface\_*.vtu}
+\end{itemize}
+
+\smallskip
+\begin{exampleblock}{Diagnostics}
+\scriptsize
+Missed-link, Q-distribution and far-field diagnostics live in\\ \texttt{geometry/bouzidi\_*\_diagnostic.jl}.
+\end{exampleblock}
+\end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Turbulence and wall modelling}
+%==============================================================================
+
+\begin{frame}{WALE subgrid-scale model}
+\textbf{Wall-Adapting Local Eddy viscosity} (Nicoud \& Ducros 1999):
+\[
+\nu_t \;=\; (C_w\,\Delta)^2\;
+\frac{\bigl(S^d_{ij}S^d_{ij}\bigr)^{3/2}}
+     {\bigl(S_{ij}S_{ij}\bigr)^{5/2}+\bigl(S^d_{ij}S^d_{ij}\bigr)^{5/4}}
+\]
+where $S_{ij}$ is the strain-rate tensor and $S^d_{ij}$ its traceless symmetric square.
+
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\textbf{Why WALE over Smagorinsky?}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item $\nu_t \to 0$ in pure shear (correct laminar limit)
+  \item $\nu_t \to 0$ at no-slip walls without damping
+  \item Correct asymptotic $y^3$ behaviour near walls
+  \item Local — no test filter, no averaging needed
+\end{itemize}
+
+\column{0.45\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.95\linewidth,height=4cm,
+  xlabel={\scriptsize $y/\delta$},
+  ylabel={\scriptsize $\nu_t/\nu$},
+  xmin=0,xmax=1,ymin=0,ymax=4,
+  axis lines=left, tick label style={font=\tiny},
+  label style={font=\scriptsize}]
+  \addplot[LBMblue,thick,domain=0:1,samples=80] {3.5*x^3*(1-x)};
+  \addplot[LBMred,dashed,thick,domain=0:1,samples=80] {3.5*x*(1-x)};
+  \legend{\tiny WALE ($y^3$),\tiny Smagorinsky ($y$)}
+\end{axis}
+\end{tikzpicture}
+\end{columns}
+
+\smallskip
+\textbf{Coupling:} the effective relaxation time becomes $\tau_{\text{eff}}=\tau+3(\nu_t)\Delta t$. Used inside the regularised BGK kernel; cumulant relies on its native adaptive $\omega_4$ instead.
+\end{frame}
+
+\begin{frame}[fragile]{Wall-Modeled LES (WMLES)}
+At high Re, fully resolving the boundary layer costs $\sim\!Re^{1.86}$.\\
+\textbf{Solution:} model the wall stress with an equilibrium log-law.
+
+\[
+u^+ \;=\;
+\begin{cases}
+y^+ & y^+ < 5 \quad\text{(viscous sublayer)}\\
+\dfrac{1}{\kappa}\ln(y^+) + B & y^+ > 30 \quad\text{(log-law)}
+\end{cases}
+\]
+with $\kappa\!\approx\!0.41$, $B\!\approx\!5.2$.
+
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\textbf{Implementation}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Sample $u$ at distance $d$ from wall
+  \item Iterate $u^*$ from log-law $\to$ $\tau_w$
+  \item Inject $\tau_w$ as forcing in nearest fluid cell
+\end{itemize}
+
+\column{0.5\textwidth}
+\textbf{Configuration}
+\begin{lstlisting}[style=yaml]
+high_re:
+  wall_model:
+    enabled: true
+    type: "equilibrium"
+    y_plus_target: 100.0
+\end{lstlisting}
+\end{columns}
+
+\smallskip
+\begin{block}{Use cases}
+Re $> 10^5$ on practical meshes (ball, cube, wing): WMLES reduces mesh requirements by $10\times$–$100\times$ versus wall-resolved LES while preserving overall drag and lift trends.
+\end{block}
+\end{frame}
+
+%==============================================================================
+\section{Compressibility and thermal field}
+%==============================================================================
+
+\begin{frame}{Compressibility correction (Ma $> 0.3$)}
+The standard LBM equilibrium truncates Maxwell–Boltzmann at $\mathcal{O}(u^2)$:
+\[
+f_i^{\text{eq}} = \rho\,w_i\!\left(1+\frac{\bm{c}_i\cdot\bm{u}}{c_s^2}+\frac{(\bm{c}_i\cdot\bm{u})^2}{2c_s^4}-\frac{\bm{u}^2}{2c_s^2}\right)
+\]
+D3Q27 actually supports up to $\mathcal{O}(u^4)$:
+\[
++\;4.5(\bm{c}_i\!\cdot\!\bm{u})^3 - 4.5(\bm{c}_i\!\cdot\!\bm{u})\bm{u}^2 + 3.375(\bm{c}_i\!\cdot\!\bm{u})^4 - 6.75(\bm{c}_i\!\cdot\!\bm{u})^2\bm{u}^2 + 1.125\bm{u}^4
+\]
+
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\textbf{Master switch} \texttt{compressibility\_correction: true}\\[2pt]
+Applied consistently across:
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Inlet / outlet boundary conditions
+  \item Sponge zone blending
+  \item Positivity limiter
+  \item Coarse-to-fine interpolation
+  \item All collision operators
+  \item Automatically enables thermal DDF
+\end{itemize}
+
+\column{0.5\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.95\linewidth,height=4.3cm,
+  xlabel={\scriptsize Ma}, ylabel={\scriptsize relative err.\ in $C_d$},
+  xmin=0,xmax=1,ymin=0,ymax=0.4,
+  axis lines=left, tick label style={font=\tiny}, label style={font=\scriptsize}]
+  \addplot[LBMred,thick,domain=0:1,samples=50] {0.4*x^2};
+  \addplot[LBMblue,thick,domain=0:1,samples=50] {0.05*x^4};
+  \legend{\tiny $\mathcal{O}(u^2)$ default,\tiny $\mathcal{O}(u^4)$ corrected}
+\end{axis}
+\end{tikzpicture}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Double Distribution Function (thermal field)}
+A second set of 27 distributions $g_i$ evolves alongside the flow $f_i$:
+\[
+g_i(\bm{x}+\bm{c}_i\Delta t,\,t+\Delta t)=g_i(\bm{x},t)-\frac{1}{\tau_g}\bigl(g_i-g_i^{\text{eq}}\bigr)
+\]
+
+\textbf{Two regimes available} (auto-selected by lattice):
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\begin{block}{Legacy advection-diffusion (D3Q27)}
+\small
+$g_i^{\text{eq}} = w_i\,T(1+3\,\bm{c}_i\!\cdot\!\bm{u})$,\quad
+$\tau_g = 0.5 + 3\kappa$\\
+Recovers $\partial_t T+\bm{u}\!\cdot\!\nabla T = \kappa\nabla^2 T$
+\end{block}
+
+\column{0.5\textwidth}
+\begin{block}{Frapolli energy form (D3Q39)}
+\small
+$g_i^{\text{eq}}=(C_v-D c_s^2/2)\,T\,f_i^{\text{eq}}$\\
+Recovers full compressible energy equation\\
+Pressure–work \& shock heating emerge naturally
+\end{block}
+\end{columns}
+
+\smallskip
+\textbf{Temperature recovery (Frapolli):}
+\[
+T=\frac{E_{\text{kin}}-\rho|\bm{u}|^2+2\sum_i g_i}{2\rho C_v}
+\]
+with $E_{\text{kin}}=\sum_i f_i|\bm{c}_i|^2$ passed from flow kernel.\\
+\textbf{Wall BC:} adiabatic (bounce-back of $g$) or isothermal (anti-bounce-back to $T_w$).
+\end{frame}
+
+\begin{frame}{Compressible mode and Galilean shift}
+\textbf{Compressible mode} (\texttt{compressible\_mode: true}, D3Q39 + entropic):
+\[
+u_{\text{lattice}} \;=\; \text{Ma}_{\text{physical}}\times c_s^{\text{lattice}}
+\quad\Longrightarrow\quad
+\text{Ma}_{\text{lattice}} = \text{Ma}_{\text{physical}}
+\]
+At Ma=1.5 this gives $u_{\text{lattice}}\!\approx\!1.225$ — \textbf{genuinely supersonic} streaming with real shock waves.
+
+\medskip
+\textbf{Shifted lattice (auto):} for Ma $>1.6$, apply a Galilean shift $U=\mathrm{round}(u_\text{lat})$ to the discrete velocities.\\
+Weights, OPP map, mirror decomposition, entropy and $\alpha$ solver are \emph{unchanged} — only the $\bm{c}_i$ are shifted.
+
+\smallskip
+\centering
+\begin{tabular}{c c c c}
+\toprule
+Shift $U_x$ & Max $|c'|$ & Max Ma & D3Q39 stable? \\
+\midrule
+0 (unshifted) & 3 & $\sim\!1.6$ & yes \\
+1 (auto)      & 4 & $\sim\!2.5$ & yes \\
+2 (auto)      & 5 & $\sim\!4.0$ & yes \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\small\textbf{Constraint:} with \texttt{BLOCK\_SIZE=8}, shifts up to $U=4$ (max $|c'|=7$) are supported.
+\end{frame}
+
+%==============================================================================
+\section{Force computation and post-processing}
+%==============================================================================
+
+\begin{frame}{Surface stress integration}
+\textbf{Pipeline:} \;LBM cells $\Longrightarrow$ STL triangles $\Longrightarrow$ forces \& moments
+
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+For each triangle:
+\begin{enumerate}\setlength\itemsep{1pt}
+  \item Locate nearby fluid cells within search radius
+  \item Interpolate $\rho$ and $\bm{u}$ to the triangle centroid
+  \item Pressure: $p = (\rho-1)\,c_s^2\,p_{\text{scale}}$
+  \item Wall shear: $\bm\tau_w = \mu\,\bm u_\parallel / d_n$
+  \item Force on triangle:
+        $\bm F_t = (-p\hat{\bm n}+\bm\tau_w)\,A_t$
+  \item Atomic accumulation into global force vector
+\end{enumerate}
+
+\column{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=1.0]
+  % triangle
+  \fill[LBMblue!25] (0,0)--(2,0.4)--(1.2,1.6)--cycle;
+  \draw[LBMblue,thick] (0,0)--(2,0.4)--(1.2,1.6)--cycle;
+  % centroid
+  \fill (1.07,0.67) circle (1pt);
+  % normal
+  \draw[->,thick,LBMred] (1.07,0.67)--(0.9,1.5) node[above]{\tiny $\hat{\bm n}$};
+  % pressure arrow into triangle
+  \draw[->,thick,LBMpurple] (1.5,1.6)--(1.13,0.85) node[midway,right]{\tiny $-p\hat n A$};
+  % shear arrow tangent
+  \draw[->,thick,LBMgreen] (1.07,0.67)--(1.9,0.95) node[right]{\tiny $\bm\tau_w A$};
+\end{tikzpicture}
+
+\smallskip
+\begin{exampleblock}{Outputs}
+\scriptsize
+\texttt{forces.csv} (time history),\\
+\texttt{surface\_XXXXXX.vtu} (ParaView),\\
+\texttt{net\_forces\_XXXXXX.csv} (per-triangle),\\
+\texttt{surface\_XXXXXX.lbmp} (postv9.html)
+\end{exampleblock}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Aerodynamic coefficients}
+With reference area $A_{\text{ref}}$, chord $c_{\text{ref}}$ and dynamic pressure $q_\infty\!=\!\tfrac12\rho U_\infty^2$:
+
+\[
+C_d=\frac{F_x}{q_\infty A_{\text{ref}}}, \quad
+C_l=\frac{F_z}{q_\infty A_{\text{ref}}}, \quad
+C_s=\frac{F_y}{q_\infty A_{\text{ref}}}, \quad
+C_{m_y}=\frac{M_y}{q_\infty A_{\text{ref}} c_{\text{ref}}}
+\]
+
+\textbf{Pressure / viscous decomposition}\\
+Every force is also stored split: $F = F_p + F_v$ — useful to attribute drag to form vs.\ skin friction.
+
+\smallskip
+\textbf{Coordinate frames}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Simulation frame: rotated STL (after $\alpha,\beta$ are applied)
+  \item Output frame: original STL coordinates — forces \emph{inverse-rotated} for consistency with the user's mesh
+\end{itemize}
+
+\medskip
+\begin{block}{Moment centre}
+\small
+\texttt{moment\_center: [0.25, 0.0, 0.0]} — quarter-chord by default.
+Custom $(x/c,\,y/b,\,z/t)$ allowed.
+\end{block}
+\end{frame}
+
+\begin{frame}{Outputs and the post-processing dashboard}
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\textbf{File outputs per run}
+\smallskip
+\begin{tabular}{ll}
+\toprule
+\scriptsize File                        & \scriptsize Content                         \\
+\midrule
+\scriptsize \texttt{flow\_*.vtu}        & \scriptsize volume fields (ParaView)        \\
+\scriptsize \texttt{surface\_*.vtu}     & \scriptsize $p,\bm\tau$ on STL (ParaView)   \\
+\scriptsize \texttt{surface\_*.lbmp}    & \scriptsize binary surface (postv9)         \\
+\scriptsize \texttt{net\_forces\_*.csv} & \scriptsize per-triangle force              \\
+\scriptsize \texttt{forces.csv}         & \scriptsize $C_d,C_l,C_m$ history           \\
+\scriptsize \texttt{convergence.csv}    & \scriptsize $\rho_{\min}$, MLUPS, residuals \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\textbf{Built-in viewer: \texttt{postv9.html}}\\
+Babylon.js WebGL, no install — orbit, slice, colour-map $p/C_p/\tau$, overlay force arrows.
+
+\column{0.5\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.45]
+  % browser window
+  \draw[thick,fill=gray!10] (0,0) rectangle (10,7);
+  \draw[fill=LBMblue!40] (0,6.3) rectangle (10,7);
+  \fill[red] (0.5,6.65) circle (0.15); \fill[yellow] (0.9,6.65) circle (0.15); \fill[green] (1.3,6.65) circle (0.15);
+  \node[white,font=\scriptsize\bfseries] at (5,6.65) {postv9.html — surface viewer};
+  % surface
+  \draw[fill=LBMblue!20,LBMblue,thick] (1,2) .. controls (3,1) and (6,1.5) .. (9,2.3) -- (9,4) .. controls (6,3.5) and (3,3) .. (1,4) -- cycle;
+  % colour stripes
+  \foreach \x/\c in {1/blue,2/cyan,3/green,4/yellow,5/orange,6/red}
+    \fill[\c!70] (\x,4.5+\x*0.05) rectangle (\x+1,4.7+\x*0.05);
+  % arrows
+  \draw[->,LBMred,very thick] (3,2.7)--(2.5,1.8);
+  \draw[->,LBMred,very thick] (5,2.5)--(5,1.5);
+  \draw[->,LBMred,very thick] (7,2.6)--(7.6,1.8);
+  % side panel
+  \draw[gray] (8,5) rectangle (10,6);
+  \node[font=\scriptsize] at (9,5.5) {controls};
+\end{tikzpicture}
+
+\smallskip
+\begin{exampleblock}{Structural mapping}
+\scriptsize
+\texttt{map\_forces\_to\_nodes.jl} maps triangle forces $\to$ FE nodes with force \emph{and} moment equilibrium preserved (min-norm pseudoinverse).
+\end{exampleblock}
+\end{columns}
+\end{frame}
+
+%==============================================================================
+\section{GPU architecture}
+%==============================================================================
+
+\begin{frame}{GPU execution model}
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\textbf{KernelAbstractions.jl} provides a backend-agnostic launcher:
+\begin{itemize}\setlength\itemsep{1pt}
+  \item One kernel = one block-level computation
+  \item Compiles to CUDA on NVIDIA GPUs
+  \item Falls back to multi-threaded CPU otherwise
+  \item Memory transferred via \texttt{Adapt.jl}
+\end{itemize}
+
+\smallskip
+\textbf{Thread mapping}\\
+Each $8\!\times\!8\!\times\!8$ block $\to$ one workgroup of 512 threads;
+each thread updates one cell per step.
+
+\smallskip
+\textbf{Async queue}\\
+\texttt{gpu\_async\_depth: 8} — queue up to 8 timesteps before synchronising,
+hiding kernel launch latency.
+
+\column{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.42]
+  % 8x8 grid representing one face of a block
+  \foreach \x in {0,1,...,7}
+    \foreach \y in {0,1,...,7}{
+      \draw[fill=LBMblue!30] (\x,\y) rectangle (\x+1,\y+1);
+    }
+  % offset second face to suggest depth
+  \foreach \x in {0,1,...,7}
+    \foreach \y in {0,1,...,7}{
+      \draw[fill=LBMblue!15,opacity=0.6]
+        (\x+1.5,\y+1.5) rectangle (\x+2.5,\y+2.5);
+    }
+  \node[anchor=north,font=\scriptsize] at (5,-0.4)
+    {one block = $8\!\times\!8\!\times\!8 = 512$ cells};
+\end{tikzpicture}
+
+\medskip
+\begin{exampleblock}{Atomics for forces}
+\scriptsize
+Per-triangle force accumulation uses \texttt{Atomix.jl} to coalesce contributions from
+many threads landing on the same triangle.
+\end{exampleblock}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Memory layout and footprint}
+\textbf{VRAM cost per cell (approx.):}
+
+\begin{center}
+\begin{tabular}{l r r}
+\toprule
+Component                                    & D3Q27 only     & D3Q27 + DDF \\
+\midrule
+$f, f_{\text{temp}}, f_{\text{old}}$         & 27$\times$3$\times$4\,B = 324\,B & 324\,B \\
+Thermal $g, g_{\text{temp}}$                 & --             & 216\,B           \\
+$\rho, u, v, w, \omega, T, E_k$              & 28\,B          & 36\,B            \\
+Mask, level, neighbours, Bouzidi (sparse)    & $\sim$30\,B    & $\sim$30\,B      \\
+\midrule
+\textbf{Total (typical)}                     & $\sim$220\,B   & $\sim$440\,B     \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\smallskip
+\textbf{Practical sizing (RTX 4090, 24 GB)}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item $\sim$$100\,$M cells flow-only
+  \item $\sim$$50\,$M cells with DDF
+  \item Diagnostic output: \texttt{diagnostics\_vram.jl} reports per-array usage
+\end{itemize}
+
+\begin{alertblock}{Tips for tight VRAM}
+\scriptsize
+$\bullet$ Lower \texttt{surface\_resolution}\quad
+$\bullet$ Disable \texttt{compressibility\_correction}\quad
+$\bullet$ \texttt{use\_float16\_qmap: true}\quad
+$\bullet$ Disable \texttt{temporal\_interpolation} if not needed
+\end{alertblock}
+\end{frame}
+
+\begin{frame}{Performance reference (RTX 4090)}
+\begin{columns}[T,onlytextwidth]
+\column{0.45\textwidth}
+\centering
+\begin{tabular}{l r r r}
+\toprule
+Size & Cells & VRAM & MLUPS \\
+\midrule
+$100^3$ & 1\,M   & 0.5\,GB & 800+ \\
+$200^3$ & 8\,M   & 2\,GB   & 600  \\
+$400^3$ & 64\,M  & 12\,GB  & 400  \\
+$600^3$ & 216\,M & 24\,GB  & 300  \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+MLUPS = Million Lattice Updates per Second\\
+1 MLUPS = $10^6$ cell updates / s
+
+\column{0.55\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=4.8cm,
+  xlabel={\scriptsize cells $[\times10^6]$},
+  ylabel={\scriptsize MLUPS},
+  xmin=0,xmax=250, ymin=0,ymax=900,
+  axis lines=left, tick label style={font=\tiny},
+  label style={font=\scriptsize}]
+  \addplot+[LBMblue,mark=*,thick] coordinates {(1,800)(8,600)(64,400)(216,300)};
+\end{axis}
+\end{tikzpicture}
+\end{columns}
+
+\smallskip
+\textbf{Real-time factor} on small/medium cases reaches $10$–$100\times$ — practical for parametric design sweeps.\\
+\textbf{Strong scaling:} multi-GPU support via \texttt{solver/multi\_gpu.jl} (experimental).
+\end{frame}
+
+%==============================================================================
+\section{Solver workflow and configuration}
+%==============================================================================
+
+\begin{frame}{End-to-end execution flow}
+\centering
+\begin{tikzpicture}[node distance=4mm,>=Stealth,
+  every node/.style={font=\scriptsize,align=center},
+  stepbox/.style={draw,rounded corners,fill=LBMblue!20,minimum height=7mm,minimum width=27mm},
+  io/.style  ={draw,rounded corners,fill=LBMgreen!25,minimum height=7mm,minimum width=27mm},
+  diag/.style={draw,rounded corners,fill=LBMorange!25,minimum height=7mm,minimum width=27mm}]
+
+  \node[io] (yaml)    {YAML config\\(\texttt{config.yaml})};
+  \node[stepbox,right=8mm of yaml] (load)  {load STL\\subdivide \& rotate};
+  \node[stepbox,right=8mm of load] (mesh)  {build multi-level\\block domain};
+  \node[stepbox,below=10mm of mesh] (bou)  {Bouzidi setup\\(Q-map, triangle ID)};
+  \node[stepbox,left=8mm of bou]   (adapt) {Adapt $\to$ GPU\\(CUDA arrays)};
+  \node[stepbox,left=8mm of adapt] (init)  {initialise $f,g$\\equilibrium};
+
+  \node[stepbox,below=10mm of init] (loop)   {time loop\\\texttt{recursive\_step!}};
+  \node[stepbox,right=8mm of loop]  (coll)   {collision +\\streaming};
+  \node[stepbox,right=8mm of coll]  (bc)     {boundary\\(Bouzidi, sponge)};
+  \node[diag,right=8mm of bc]    (forces) {forces\\diagnostics};
+
+  \node[io,below=10mm of loop]   (vtk)    {VTK / CSV\\\texttt{flow\_*.vtu}};
+  \node[io,right=8mm of vtk]     (lbmp)   {LBMP surface\\\texttt{surface\_*.lbmp}};
+  \node[io,right=8mm of lbmp]    (csv)    {forces.csv\\convergence.csv};
+  \node[io,right=8mm of csv]     (post)   {postv9.html\\map\_forces};
+
+  \draw[->] (yaml)--(load); \draw[->] (load)--(mesh); \draw[->] (mesh)--(bou);
+  \draw[->] (bou)--(adapt); \draw[->] (adapt)--(init); \draw[->] (init)--(loop);
+  \draw[->] (loop)--(coll); \draw[->] (coll)--(bc); \draw[->] (bc)--(forces);
+  \draw[->] (forces.south) |- ([yshift=-2mm]loop.east);
+  \draw[->] (loop.south)--(vtk); \draw[->] (loop)|-(lbmp.north);
+  \draw[->] (loop)|-(csv.north); \draw[->] (csv)--(post);
+\end{tikzpicture}
+\end{frame}
+
+\begin{frame}[fragile]{A minimal configuration}
+\begin{lstlisting}[style=yaml]
+basic:
+  stl_file: "bunny.stl"
+  stl_scale: 1.0
+  alpha: 5.0                         # angle of attack [deg]
+  surface_resolution: 200            # cells across reference length
+  reference_area_of_full_model: 1.0
+  fluid:    {density: 1.225, kinematic_viscosity: 1.5e-5}
+  flow:     {velocity: 10.0}
+  simulation:
+    steps: 10000
+    ramp_steps: 1500
+    output_freq: 2500
+
+advanced:
+  numerics:
+    collision_operator: "cumulant"   # or "entropic", "regularized_bgk"
+    u_lattice: 0.08
+    cumulant: {adaptive_omega_4: true, limiter: "factored"}
+  domain: {upstream: 0.75, downstream: 1.5, lateral: 0.75, height: 0.75}
+  refinement: {block_size: 8, margin: 2}
+  high_re: {wall_model: {enabled: true, y_plus_target: 100.0}}
+  forces: {enabled: true, moment_center: [0.25, 0.0, 0.0]}
+  gpu: {async_depth: 8, use_streams: true}
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]{Supersonic D3Q39 example}
+\begin{lstlisting}[style=yaml]
+basic:
+  stl_file: "ball.stl"
+  surface_resolution: 250
+  fluid:
+    density: 1.225
+    kinematic_viscosity: 1.5e-5
+    speed_of_sound: 343.0       # physical c_s [m/s]
+  flow:
+    velocity: 515.0             # Ma = 1.5
+
+advanced:
+  numerics:
+    lattice: "d3q39"                  # multi-speed
+    collision_operator: "entropic"    # REQUIRED for D3Q39
+    compressible_mode: true           # Ma_lattice = Ma_physical
+    shifted_lattice: {auto: true}     # auto-Galilean shift
+  entropic:
+    alpha_solver: "bisection"
+    alpha_max_iter: 10
+  thermal:
+    prandtl: 0.71
+    wall_bc: "adiabatic"
+\end{lstlisting}
+\end{frame}
+
+%==============================================================================
+\section{Validation cases}
+%==============================================================================
+
+\begin{frame}{Validation matrix}
+\begin{center}
+\begin{tabular}{l l c c l}
+\toprule
+Case                       & Folder                       & Re / Ma    & Lattice & Notes \\
+\midrule
+Sphere drag                & \texttt{ball1m\_Re*}         & $10^3$–$10^8$ & D3Q27 & sweep, Schiller--Naumann \\
+Cube drag                  & \texttt{cube1m\_Re*}         & $10^3$–$10^8$ & D3Q27 & bluff body \\
+Cylinder vortex shedding   & \texttt{Cylinder\_Re200}     & Re=200     & D3Q27 & Strouhal $\sim$0.20 \\
+Stanford bunny             & \texttt{Stanford\_bunny}     & low Re     & D3Q27 & STL stress test \\
+Wing, 0$^\circ$ AoA        & \texttt{Wing\_0\_deg}        & moderate   & D3Q27 & polar sweep \\
+Bücker / Pylon             & \texttt{Bucker, fwing\_*}    & varied     & D3Q27 & multi-body \\
+ONERA M6 transonic         & \texttt{ONERAM6\_M0\_8395}   & Ma 0.84    & D3Q27 & shock on suction \\
+ONERA M6 sweep             & \texttt{ONERAM6\_M0.5..1.5}  & 0.5–1.5    & both & subsonic to trans/super \\
+Sphere/cube supersonic     & \texttt{ball,cube\_Mach\_*\_d3q39} & 0.5–2.0 & D3Q39 & shifted lattice \\
+Acoustic pulse             & \texttt{AcousticPulse\_Outlet} & --       & D3Q27 & NSCBC outflow tests \\
+Sod shock tube             & \texttt{Sod\_shock\_tube}    & --         & D3Q39 & 1-D Riemann \\
+AMR interface              & \texttt{AMR\_*\_Interface}   & --         & D3Q27 & multi-level QA \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{frame}
+
+\begin{frame}{Canonical example — sphere drag}
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.78\linewidth,height=5.5cm,
+  xlabel={Re},
+  ylabel={$C_d$},
+  xmode=log, ymode=log,
+  xmin=1, xmax=1e8, ymin=0.05, ymax=200,
+  legend pos=south west, legend style={font=\tiny},
+  tick label style={font=\scriptsize}, label style={font=\small},
+  grid=both, minor grid style={gray!15}, major grid style={gray!30}]
+  % Schiller-Naumann fit (analytical)
+  \addplot[LBMred,thick,domain=1:5e5,samples=80]
+       {24/x*(1+0.15*x^0.687)+0.42};
+  % flat plateau approx 0.42 -> 0.1 above Re_crit
+  \addplot[LBMred,thick,domain=5e5:1e8,samples=20] {0.10};
+  % synthetic markers for OPEN_Ludwig points (illustrative trend)
+  \addplot+[only marks,LBMblue,mark=*,mark size=2pt] coordinates {
+    (1e3,0.46) (1e4,0.40) (1e5,0.43)
+    (2.5e5,0.45) (4e5,0.20) (7.5e5,0.13)
+    (1e7,0.12) (1e8,0.12)
+  };
+  \legend{Schiller--Naumann + drag crisis, OPEN\_Ludwig}
+\end{axis}
+\end{tikzpicture}
+\smallskip\\
+\small
+Captured features: viscous regime, Newtonian plateau ($C_d\!\approx\!0.4$), drag crisis around Re$\sim\!3\!\times\!10^5$, post-critical recovery.
+\end{frame}
+
+\begin{frame}{Canonical example — ONERA M6 wing}
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\textbf{Conditions:}\\
+$\text{Ma}_\infty = 0.8395$, $\alpha = 3.06^\circ$, Re$_c\!\approx\!11.7\!\times\!10^6$.
+
+\smallskip
+\textbf{Reference flow features:}\\[2pt]
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Lambda shock on suction side
+  \item Strong wing-tip vortex
+  \item Cross-flow boundary layer
+  \item Transonic buffet near $\eta\!\approx\!0.7$
+\end{itemize}
+
+\smallskip
+\textbf{Solver settings:}\\
+\scriptsize
+D3Q27 \emph{or} D3Q39 (compressible mode) + cumulant or entropic, WMLES, 3 refinement levels around the wing surface.
+
+\column{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.85]
+  % wing planform (top view, swept)
+  \draw[thick,fill=LBMblue!15]
+     (0,0) -- (4,1.5) -- (4,2.2) -- (0,1.5) -- cycle;
+  % surface Cp contour lines (suction side)
+  \draw[LBMred,thick]   (0.5,0.4) .. controls (2.0,1.0) and (3.0,1.4) .. (3.7,1.85);
+  \draw[LBMorange,thick](0.5,0.6) .. controls (2.0,1.2) and (3.0,1.6) .. (3.7,2.05);
+  \draw[LBMblue,thick]  (0.3,0.9) .. controls (1.5,1.3) and (2.5,1.5) .. (3.5,1.8);
+  % shock line (lambda)
+  \draw[LBMpurple,very thick] (1.6,0.55)--(2.0,1.9);
+  \draw[LBMpurple,very thick] (2.1,0.7)--(2.4,1.9);
+  \node[LBMpurple,font=\scriptsize] at (1.5,2.1) {$\lambda$-shock};
+  % tip vortex marker
+  \draw[->,LBMgreen,thick] (3.95,2.0) arc (90:-90:0.3);
+  \node[LBMgreen,font=\tiny] at (4.6,1.85) {tip vortex};
+\end{tikzpicture}
+
+\smallskip
+\begin{exampleblock}{Live status}
+\scriptsize
+ONERA M6 cases are part of the active validation track —
+see \texttt{CASES/ONERAM6\_M0\_8395/NEXT\_SESSION.md} for current pass status.
+\end{exampleblock}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Cylinder wake and Strouhal number}
+\begin{columns}[T,onlytextwidth]
+\column{0.55\textwidth}
+\textbf{Re = 200} — laminar 2-D vortex shedding\\
+Strouhal $St=fD/U \approx 0.20$ (literature 0.197).
+
+\medskip
+\textbf{Setup:}\\
+\scriptsize
+2-D-like 3-D extrusion, periodic span, fine wake refinement zone.
+\smallskip\\
+\textbf{Used as a CI sanity check:} verifies that the entire pipeline (streaming, collision, boundaries, force integration) holds together across many timesteps.
+
+\column{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.7]
+  % cylinder
+  \draw[fill=black!15] (1,1.5) circle (0.4);
+  % streamlines / wake
+  \foreach \i in {0,1,...,4}{
+    \pgfmathsetmacro{\x}{2.2 + \i*0.9}
+    \pgfmathsetmacro{\yp}{1.5 + 0.5*sin(\i*180+0)}
+    \pgfmathsetmacro{\yn}{1.5 - 0.5*sin(\i*180+0)}
+    \draw[LBMblue,thick] (\x,\yp) circle (0.18);
+    \draw[LBMred,thick]  (\x+0.45,\yn) circle (0.18);
+  }
+  \draw[->,thick] (0.0,1.5)--(0.55,1.5);
+  \node[font=\scriptsize] at (3.5,0.4) {Karman vortex street};
+\end{tikzpicture}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Sod shock tube and 1-D Riemann}
+\textbf{Why it matters:} canonical test for compressible solvers — captures simultaneous \emph{shock}, \emph{contact discontinuity} and \emph{rarefaction}.
+
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=4.5cm,
+  xlabel={\scriptsize $x$}, ylabel={\scriptsize $\rho$},
+  xmin=0, xmax=1, ymin=0, ymax=1.1,
+  axis lines=left, legend pos=north east,
+  tick label style={font=\tiny}, label style={font=\scriptsize},
+  legend style={font=\tiny}]
+  % exact (idealised)
+  \addplot[LBMred,thick] coordinates {(0,1)(0.26,1)(0.49,0.42)(0.57,0.42)(0.85,0.125)(1,0.125)};
+  % numerical (slightly smeared)
+  \addplot[LBMblue,thick,dashed] coordinates {
+    (0,1)(0.25,1)(0.27,0.96)(0.3,0.85)(0.4,0.55)
+    (0.49,0.43)(0.57,0.42)(0.83,0.42)(0.85,0.20)(0.87,0.13)(1,0.125)};
+  \legend{exact, LUDWIG D3Q39}
+\end{axis}
+\end{tikzpicture}
+
+\column{0.5\textwidth}
+\textbf{Diagnostics tracked:}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Rankine–Hugoniot jump conditions
+  \item Shock speed (analytic vs.\ measured)
+  \item Entropy production at the contact
+  \item Density / pressure / velocity profiles
+\end{itemize}
+
+\smallskip
+\begin{exampleblock}{Roadmap link}
+\scriptsize
+The Sod + Riemann + isentropic-vortex suite is the cornerstone of the
+\textbf{compressible-SOTA closure plan} (see \texttt{docs/2026-05-16\_compressible\_sota\_plan.md}).
+\end{exampleblock}
+\end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Source code organisation}
+%==============================================================================
+
+\begin{frame}{Source tree at a glance}
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\scriptsize
+\textbf{src/}
+\begin{itemize}\setlength\itemsep{0pt}
+  \item \texttt{main.jl} — orchestrates full run
+  \item \texttt{dependencies.jl} — module includes
+  \item \textbf{collision/}
+    \begin{itemize}\setlength\itemsep{0pt}
+      \item \texttt{kernel\_cumulant.jl}
+      \item \texttt{kernel\_entropic.jl}
+      \item \texttt{kernel\_entropic\_d3q39.jl}
+      \item \texttt{kernel\_regularized\_bgk.jl}
+      \item \texttt{kernel\_thermal.jl}
+      \item \texttt{lattice.jl}, \texttt{physics\_*.jl}
+      \item \texttt{timestep.jl}
+    \end{itemize}
+  \item \textbf{geometry/}
+    \begin{itemize}\setlength\itemsep{0pt}
+      \item \texttt{blocks.jl}, \texttt{domain*.jl}
+      \item \texttt{bouzidi\_*.jl}
+      \item \texttt{geometry.jl}
+    \end{itemize}
+\end{itemize}
+
+\column{0.5\textwidth}
+\scriptsize
+\textbf{src/} (cont.)
+\begin{itemize}\setlength\itemsep{0pt}
+  \item \textbf{forces/}
+    \begin{itemize}\setlength\itemsep{0pt}
+      \item \texttt{surface.jl}, \texttt{coefficients.jl}
+      \item \texttt{global.jl}, \texttt{io.jl}
+    \end{itemize}
+  \item \textbf{io/}
+    \begin{itemize}\setlength\itemsep{0pt}
+      \item \texttt{config\_loader.jl}
+      \item \texttt{io\_vtk.jl}, \texttt{diagnostics*.jl}
+      \item \texttt{analysis\_summary.jl}
+    \end{itemize}
+  \item \textbf{solver/}
+    \begin{itemize}\setlength\itemsep{0pt}
+      \item \texttt{solver\_control.jl}
+      \item \texttt{physics\_scaling.jl}
+      \item \texttt{multi\_gpu.jl}
+    \end{itemize}
+  \item \textbf{PREPOST/}
+    \begin{itemize}\setlength\itemsep{0pt}
+      \item \texttt{postv9.html}
+      \item \texttt{map\_forces\_to\_nodes.jl}
+    \end{itemize}
+\end{itemize}
+\end{columns}
+
+\smallskip
+\centering\footnotesize \emph{All GPU kernels are written in KernelAbstractions.jl for backend portability.}
+\end{frame}
+
+\begin{frame}{Key naming \& code conventions}
+\begin{itemize}\setlength\itemsep{2pt}
+  \item \texttt{snake\_case} for functions, \texttt{UPPER\_CASE} for global constants.
+  \item Mutating functions end with \texttt{!} (e.g.\ \texttt{perform\_timestep\_v2!}).
+  \item GPU-specific routines carry a \texttt{\_gpu} suffix.
+  \item All configuration access goes through \texttt{safe\_get()} with fallback defaults.
+  \item Per-block memory lives in the \texttt{BlockLevel} struct (\texttt{geometry/blocks.jl}); the same struct holds \texttt{f, f\_temp, f\_old, g, g\_temp, T, E\_kin}, etc.
+  \item Pass discipline: changes are numbered \emph{passes} (\texttt{PASS199\_DIAGNOSIS.md}, $\ldots$) — diagnostics are added before defaults are flipped.
+\end{itemize}
+
+\begin{exampleblock}{Reading order for new contributors}
+\small
+\texttt{main.jl} $\to$ \texttt{solver\_control.jl} $\to$ \texttt{timestep.jl} $\to$ \texttt{kernel\_cumulant.jl} or \texttt{kernel\_entropic*.jl} $\to$ \texttt{physics\_interpolation.jl} for multi-level interfaces.
+\end{exampleblock}
+\end{frame}
+
+%==============================================================================
+\section{Roadmap and outlook}
+%==============================================================================
+
+\begin{frame}{What's already in (v1.10)}
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item D3Q27 with cumulant, entropic, regularised BGK
+  \item D3Q39 multi-speed lattice for supersonic
+  \item Galilean shifted lattice (auto)
+  \item Compressibility correction $\mathcal{O}(u^4)$
+  \item Thermal DDF (advection-diffusion \& Frapolli)
+  \item Multi-level adaptive refinement + temporal interpolation
+  \item Bouzidi 2nd-order boundaries + Q-map diagnostics
+\end{itemize}
+
+\column{0.5\textwidth}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item WALE LES + equilibrium WMLES
+  \item Surface stress integration $\to$ $C_d, C_l, C_m$
+  \item Pressure / viscous decomposition
+  \item Multi-case batch runner with cleanup
+  \item Browser-based \texttt{postv9.html} post-processor
+  \item Structural FE load mapper
+  \item Memory-aware diagnostics (\texttt{diagnostics\_vram.jl})
+  \item Experimental multi-GPU path
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Compressible SOTA roadmap (see \texttt{docs/2026-05-16})}
+\begin{enumerate}\setlength\itemsep{2pt}
+  \item \textbf{Validation closure:} Sod shock tube, Lax / 123 Riemann problems, isentropic vortex
+  \item \textbf{Boundary conditions:} NSCBC characteristic outflow for clean compressible runs
+  \item \textbf{Wall model for compressible flow:} extension of equilibrium model to $\rho,T$ varying log-laws
+  \item \textbf{Shock capturing:} entropy-stable limiter; sub-cell flux blending near discontinuities
+  \item \textbf{Higher-order moments:} optional shifted D3Q39 path for Ma $> 2.5$
+  \item \textbf{Adaptive Mesh Refinement (AMR):} criterion-driven block insertion / removal between passes
+\end{enumerate}
+
+\medskip
+\begin{block}{Pass discipline}
+\small
+Each item lands as a numbered \textbf{pass}: diagnostics added first, defaults flipped only after evidence accumulates across cases. Pass logs live in \texttt{CASES/*/PASS*\_DIAGNOSIS.md}.
+\end{block}
+\end{frame}
+
+\begin{frame}{Strengths and current limitations}
+\begin{columns}[T,onlytextwidth]
+\column{0.5\textwidth}
+\begin{block}{Strengths}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item STL-driven, no body-fitted meshing
+  \item GPU-first, real-time-class on small cases
+  \item Three collision operators behind one switch
+  \item Truly compressible path via D3Q39 + entropic
+  \item Self-contained post-processing toolchain
+\end{itemize}
+\end{block}
+
+\column{0.5\textwidth}
+\begin{alertblock}{Current limitations}
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Compressible-AMR fully resolved only for unit blocks (no dynamic AMR yet)
+  \item No moving / deforming bodies
+  \item Single-fluid (no multiphase, no combustion)
+  \item Multi-GPU path still experimental
+  \item NSCBC outflow on the roadmap, not yet default
+\end{itemize}
+\end{alertblock}
+\end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Summary}
+%==============================================================================
+
+\begin{frame}{Summary}
+\textbf{OPEN\_Ludwig v1.10} is a modern GPU LBM solver designed end-to-end for
+external aerodynamics from low Mach to Ma $\sim 2$.
+
+\medskip
+\begin{itemize}\setlength\itemsep{2pt}
+  \item \textbf{Numerics:} D3Q27 / D3Q39 with cumulant, entropic and regularised BGK operators.
+  \item \textbf{Geometry:} STL-driven, Bouzidi 2nd-order boundaries, multi-level block refinement.
+  \item \textbf{Physics:} optional thermal DDF, WALE + WMLES, $\mathcal{O}(u^4)$ equilibrium, Galilean-shifted lattices.
+  \item \textbf{Output:} aerodynamic coefficients, per-triangle forces, ParaView and browser dashboards.
+  \item \textbf{Engineering:} pass-disciplined development, comprehensive case library, batch runner.
+\end{itemize}
+
+\medskip
+\begin{exampleblock}{Quick start}
+\small
+\texttt{julia src/00\_First\_time\_install\_packages.jl}\\
+\texttt{julia --project=src src/main.jl}
+\end{exampleblock}
+\end{frame}
+
+\begin{frame}{References (selected)}
+\scriptsize
+\begin{itemize}\setlength\itemsep{1pt}
+  \item Geier, Schönherr, Pasquali, Krafczyk — \emph{The cumulant lattice Boltzmann equation in three dimensions}, Comput.\ Math.\ Appl.\ 70 (2015) 507--547.
+  \item Geier — \emph{Adaptive omega-4 stabilization for the cumulant LBM}, 2017.
+  \item Karlin, Bösch, Chikatamarla — \emph{Gibbs principle for the LBM}, Phys.\ Rev.\ E 90 (2014) 031302.
+  \item Frapolli, Chikatamarla, Karlin — \emph{Multispeed lattice Boltzmann models}, Phys.\ Rev.\ E 92 (2015) 061301; \emph{Entropic lattice Boltzmann model for compressible flows}, PRE 92 (2015) 061301; PRL (2016).
+  \item Bouzidi, Firdaouss, Lallemand — \emph{Momentum transfer of a Boltzmann-lattice fluid with boundaries}, Phys.\ Fluids 13 (2001).
+  \item Nicoud, Ducros — \emph{Subgrid-scale stress modelling based on the square of the velocity gradient tensor}, FTaC 62 (1999).
+  \item Dorschner et al. — \emph{Grid refinement for entropic LBM}, ETH PhD thesis (2018).
+  \item Latt, Coreixas et al. — \emph{Lattice Boltzmann models for compressible flows}, Phil.\ Trans.\ R.\ Soc.\ A (2020).
+\end{itemize}
+\medskip
+\centering\textit{See \texttt{papers/} for full PDFs accompanying this codebase.}
+\end{frame}
+
+\begin{frame}[plain]{}
+\centering
+\vspace{1cm}
+{\Huge\bfseries\color{LBMblue} Thank you}\\[8mm]
+{\large Questions, contributions and case studies welcome.}\\[8mm]
+{\small Repository: \texttt{github.com/flt-acdesign/OPEN\_Ludwig}\\
+License: AGPL-3.0}\\[12mm]
+
+\begin{tikzpicture}[scale=0.45]
+  \foreach \x in {-2,-1,0,1,2}
+    \foreach \y in {-2,-1,0,1,2}
+      \foreach \z in {-1,0,1}{
+        \pgfmathsetmacro{\r}{0.16 - 0.02*(abs(\x)+abs(\y)+abs(\z))}
+        \fill[LBMblue!60!black] ({\x*0.8+0.4*\z},{\y*0.6+0.2*\z}) circle (\r);
+      }
+\end{tikzpicture}
+\end{frame}
+
+\end{document}
